@@ -1,0 +1,12 @@
+{
+  "name": "gameover-bingo-pro",
+  "version": "2.0.0",
+  "description": "Sistema de Bingo 75 bolas con venta controlada de tablas, panel de usuario, panel de administrador, jugadores en línea y verificación anti-trampa.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

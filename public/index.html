@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>GAME-OVER BINGO PRO — Venta Controlada, Usuario y Administrador</title>
+  <meta name="description" content="Sistema de Bingo 75 bolas con venta controlada de tablas, aprobación de pagos, panel de jugador y administrador, control de usuarios en línea y verificador anti-trampa." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23b91c1c'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='38'%3E%F0%9F%8E%84%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <canvas id="snow-canvas" aria-hidden="true"></canvas>
+  <canvas id="confetti-canvas" aria-hidden="true"></canvas>
+  <div class="fairy-lights" id="fairy-lights" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <!-- TOP HEADER -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">🎄</div>
+        <div class="brand-text">
+          <h1 id="header-app-title">GAME-OVER BINGO</h1>
+          <div class="brand-sub">
+            <span class="sync-dot" id="sync-dot"></span>
+            <span id="sync-label">Conectando…</span>
+            <span>· Partida: <strong id="header-room-code">NAVIDAD</strong></span>
+            <span>· Ronda #<strong id="header-round-num">1</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <span class="online-pill" id="online-pill">🟢 <span id="online-count-text">0 en línea</span></span>
+        <span class="user-badge hidden" id="header-user-badge"></span>
+        <button class="btn btn-gold btn-sm" id="btn-header-login" type="button">👤 Entrar / Registrarme</button>
+        <button class="btn btn-sm" id="btn-switch-area" type="button">👑 Admin</button>
+        <button class="btn btn-sm hidden" id="btn-logout" type="button">Salir</button>
+        <button class="btn btn-icon" id="btn-sound-toggle" type="button" title="Sonido y voz">🔊</button>
+        <button class="btn btn-icon" id="btn-snow-toggle" type="button" title="Activar/desactivar nieve">❄️</button>
+      </div>
+    </header>
+
+    <!-- ========================================================
+         AREA A: USUARIO / JUGADOR
+         ======================================================== -->
+    <main id="area-player">
+      <nav class="nav-tabs" aria-label="Menú del jugador">
+        <button class="tab-btn active" data-ptab="shop" type="button">🛒 Comprar Tablas</button>
+        <button class="tab-btn" data-ptab="cards" type="button">🎟️ Mis Tablas <span class="notif-badge hidden" id="badge-my-cards">0</span></button>
+        <button class="tab-btn" data-ptab="orders" type="button">📋 Mis Compras <span class="notif-badge hidden" id="badge-my-orders">0</span></button>
+        <button class="tab-btn" data-ptab="winners" type="button">🏆 Ganadores</button>
+      </nav>
+
+      <!-- Live Drawn Ball Banner (read-only for player) -->
+      <div class="live-banner">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div class="live-ball-mini empty" id="player-live-ball">
+            <small>🎄</small>
+            <span style="font-size:0.78rem;">LISTO</span>
+          </div>
+          <div>
+            <div style="font-size:0.76rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">
+              Última bola · <span id="player-drawn-count">0 / 75</span>
+            </div>
+            <div style="font-size:1rem; font-weight:800; color:var(--gold-light);" id="player-pattern-label">Cartón Lleno</div>
+          </div>
+        </div>
+        <div class="live-recent-row" id="player-recent-balls"></div>
+        <button class="btn btn-sm" id="btn-toggle-player-board" type="button">📊 Ver tablero 1–75</button>
+      </div>
+
+      <div class="panel hidden" id="player-board-drawer">
+        <div class="panel-title">
+          <span>Tablero en Vivo (Solo lectura)</span>
+          <button class="btn btn-sm" id="btn-close-player-board" type="button">Cerrar</button>
+        </div>
+        <div class="master-board" id="player-master-board"></div>
+      </div>
+
+      <!-- PLAYER TAB 1: SHOP -->
+      <section id="ptab-shop">
+        <div class="panel">
+          <div class="panel-title">
+            <span>🛒 Tienda Oficial de Tablas</span>
+            <span id="shop-sales-status" class="status-pill available">Ventas abiertas</span>
+          </div>
+
+          <div class="payment-box">
+            <div style="flex:1 1 260px;">
+              <div class="pill-label">Datos para realizar tu pago</div>
+              <div id="shop-payment-info" style="font-size:0.88rem; color:var(--text-main);"></div>
+            </div>
+            <div style="text-align:right;">
+              <div class="pill-label">Precio por tabla</div>
+              <div style="font-size:1.35rem; font-weight:900; color:var(--gold-light);" id="shop-price-tag">$1.00</div>
+              <div style="font-size:0.75rem; color:var(--text-muted);" id="shop-limit-tag">Máx. 10 tablas por jugador</div>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card green"><div class="kpi-label">Disponibles</div><div class="kpi-value" id="shop-kpi-avail">0</div></div>
+            <div class="kpi-card amber"><div class="kpi-label">Reservadas</div><div class="kpi-value" id="shop-kpi-pend">0</div></div>
+            <div class="kpi-card red"><div class="kpi-label">Vendidas</div><div class="kpi-value" id="shop-kpi-sold">0</div></div>
+          </div>
+
+          <div class="shop-note">
+            🔒 Cada tabla es <strong>única y numerada</strong>: cuando la reservas o la compras, nadie más puede elegirla ni repetirla.
+          </div>
+
+          <div class="shop-toolbar">
+            <div class="shop-filters" id="shop-filter-group">
+              <button type="button" class="filter-chip active" data-sfilter="all">Todas</button>
+              <button type="button" class="filter-chip" data-sfilter="available">Disponibles</button>
+              <button type="button" class="filter-chip" data-sfilter="mine">Mis tablas</button>
+            </div>
+            <div class="shop-quick-pick">
+              <span class="shop-qp-label">Elegir al azar:</span>
+              <button type="button" class="btn btn-sm" data-rpick="1">🎲 +1</button>
+              <button type="button" class="btn btn-sm" data-rpick="2">🎲 +2</button>
+              <button type="button" class="btn btn-sm" data-rpick="3">🎲 +3</button>
+              <button type="button" class="btn btn-sm" data-rpick="5">🎲 +5</button>
+            </div>
+            <input id="shop-search-input" class="shop-search" type="number" min="1" max="999" placeholder="Buscar #..." />
+          </div>
+
+          <div class="legend-row">
+            <span class="legend-item"><span class="legend-dot available"></span> Disponible</span>
+            <span class="legend-item"><span class="legend-dot selected"></span> Seleccionada</span>
+            <span class="legend-item"><span class="legend-dot pending"></span> Pendiente de pago</span>
+            <span class="legend-item"><span class="legend-dot sold"></span> Vendida</span>
+            <span class="legend-item"><span class="legend-dot blocked"></span> Bloqueada</span>
+          </div>
+
+          <div class="shop-grid" id="player-shop-grid"></div>
+        </div>
+
+        <div class="checkout-bar hidden" id="shop-checkout-bar">
+          <div>
+            <div style="font-weight:800; color:var(--gold-light);" id="checkout-summary">0 tablas seleccionadas</div>
+            <div style="font-size:0.8rem; color:var(--text-muted);" id="checkout-numbers"></div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-sm" id="btn-clear-cart" type="button">Limpiar</button>
+            <button class="btn btn-gold" id="btn-open-checkout" type="button">💳 Solicitar Compra</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- PLAYER TAB 2: MY CARDS -->
+      <section id="ptab-cards" class="hidden">
+        <div id="player-cards-auth-prompt" class="panel hidden" style="text-align:center;">
+          <h2>🔐 Inicia sesión para ver tus tablas</h2>
+          <p style="color:var(--text-soft);">Aquí solo aparecen las tablas compradas y aprobadas por el administrador a tu nombre.</p>
+          <button class="btn btn-gold" id="btn-cards-go-login" type="button">Entrar / Registrarme</button>
+        </div>
+
+        <div id="player-cards-content" class="hidden">
+          <div class="panel" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <div id="player-pattern-preview" class="mini-pattern-grid"></div>
+              <div>
+                <div class="pill-label">Figura oficial (solo Admin la cambia)</div>
+                <strong id="player-pattern-text" style="color:var(--gold-light);">Cartón Lleno</strong>
+              </div>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span class="pill-label" style="margin:0;">Ficha:</span>
+              <div class="segmented" id="player-token-seg">
+                <button type="button" class="seg-btn active" data-token="dot" title="Esfera">🔴</button>
+                <button type="button" class="seg-btn" data-token="star" title="Estrella">⭐</button>
+                <button type="button" class="seg-btn" data-token="tree" title="Pino">🎄</button>
+                <button type="button" class="seg-btn" data-token="gift" title="Regalo">🎁</button>
+              </div>
+              <button class="btn btn-sm" id="btn-player-clear-marks" type="button">🧹 Limpiar marcas</button>
+            </div>
+          </div>
+
+          <div id="player-my-cards-empty" class="panel hidden" style="text-align:center; padding:28px 16px;">
+            <h3>Todavía no tienes tablas aprobadas</h3>
+            <p style="color:var(--text-soft); max-width:440px; margin:0 auto 14px;">
+              En esta app ya no se pueden agarrar tablas al azar. Ve a la tienda, solicita tus números y cuando el administrador apruebe tu pago aparecerán aquí automáticamente.
+            </p>
+            <button class="btn btn-gold" id="btn-empty-go-shop" type="button">🛒 Ir a comprar tablas</button>
+          </div>
+
+          <div id="player-cards-grid" class="cards-grid"></div>
+        </div>
+      </section>
+
+      <!-- PLAYER TAB 3: MY ORDERS -->
+      <section id="ptab-orders" class="hidden">
+        <div class="panel">
+          <div class="panel-title"><span>📋 Mis Solicitudes de Compra</span></div>
+          <div id="player-orders-list" class="alert-list"></div>
+        </div>
+      </section>
+
+      <!-- PLAYER TAB 4: WINNERS -->
+      <section id="ptab-winners" class="hidden">
+        <div class="panel">
+          <div class="panel-title"><span>🏆 Ganadores Oficiales</span></div>
+          <div id="player-winners-list" class="alert-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ========================================================
+         PLAYER AUTH PANEL (WHEN NEEDED)
+         ======================================================== -->
+    <section id="panel-player-auth" class="auth-overlay hidden">
+      <div class="panel">
+        <h2 style="text-align:center; font-family:var(--font-display); color:var(--gold-light); margin:0 0 8px;">🎟️ Acceso de Jugador</h2>
+        <p style="text-align:center; font-size:0.86rem; color:var(--text-muted); margin:0 0 14px;">
+          Tu cuenta protege tus tablas compradas para que nadie más pueda usarlas.
+        </p>
+
+        <div class="auth-tabs">
+          <button type="button" class="auth-tab active" data-authmode="register">Registrarme</button>
+          <button type="button" class="auth-tab" data-authmode="login">Ya tengo cuenta</button>
+        </div>
+
+        <form id="form-player-register">
+          <div class="field" style="margin-bottom:10px;">
+            <label class="pill-label">Nombre completo</label>
+            <input id="reg-name" type="text" placeholder="Ej: María Pérez" maxlength="30" required />
+          </div>
+          <div class="field" style="margin-bottom:10px;">
+            <label class="pill-label">Teléfono / WhatsApp</label>
+            <input id="reg-phone" type="tel" placeholder="Ej: 04141234567" maxlength="18" required />
+          </div>
+          <div class="field" style="margin-bottom:10px;">
+            <label class="pill-label">Crea tu PIN (4 a 8 números)</label>
+            <input id="reg-pin" type="password" inputmode="numeric" placeholder="Ej: 1234" minlength="4" maxlength="8" required />
+          </div>
+          <div class="field" style="margin-bottom:14px;">
+            <label class="pill-label">Elige tu avatar</label>
+            <div class="avatar-strip" id="reg-avatar-strip"></div>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn" id="btn-cancel-player-auth" style="flex:1;">Volver</button>
+            <button type="submit" class="btn btn-gold" style="flex:2;">Crear cuenta y entrar</button>
+          </div>
+        </form>
+
+        <form id="form-player-login" class="hidden">
+          <div class="field" style="margin-bottom:10px;">
+            <label class="pill-label">Teléfono registrado</label>
+            <input id="login-phone" type="tel" placeholder="Ej: 04141234567" maxlength="18" required />
+          </div>
+          <div class="field" style="margin-bottom:14px;">
+            <label class="pill-label">Tu PIN</label>
+            <input id="login-pin" type="password" inputmode="numeric" placeholder="Tu PIN de 4–8 dígitos" minlength="4" maxlength="8" required />
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn" id="btn-cancel-player-login" style="flex:1;">Volver</button>
+            <button type="submit" class="btn btn-gold" style="flex:2;">Entrar</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- ========================================================
+         ADMIN LOGIN GATE
+         ======================================================== -->
+    <section id="panel-admin-login" class="auth-overlay hidden">
+      <div class="panel">
+        <h2 style="text-align:center; font-family:var(--font-display); color:var(--gold-light); margin:0 0 8px;">👑 Panel de Administrador</h2>
+        <p style="text-align:center; font-size:0.86rem; color:var(--text-muted); margin:0 0 14px;">
+          Acceso protegido para controlar ventas, pagos, usuarios en línea, bolas cantadas y ganadores.
+        </p>
+        <form id="form-admin-login">
+          <div class="field" style="margin-bottom:14px;">
+            <label class="pill-label">PIN de Administrador</label>
+            <input id="admin-pin-input" type="password" inputmode="numeric" placeholder="Ingresa tu PIN privado" required />
+            <span style="font-size:0.74rem; color:var(--text-muted); margin-top:4px;">Acceso exclusivo del organizador.</span>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn" id="btn-cancel-admin-login" style="flex:1;">Volver</button>
+            <button type="submit" class="btn btn-gold" style="flex:2;">Desbloquear Panel</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- ========================================================
+         AREA B: ADMINISTRADOR
+         ======================================================== -->
+    <main id="area-admin" class="hidden">
+      <div id="admin-default-pin-banner" class="admin-alert-banner warn hidden">
+        <span>⚠️ Estás usando el <strong>PIN inicial de fábrica</strong>. Cámbialo antes de compartir este enlace por internet.</span>
+        <button class="btn btn-gold btn-sm" id="btn-banner-change-pin" type="button">Cambiar PIN ahora</button>
+      </div>
+      <div id="admin-localhost-banner" class="admin-alert-banner info hidden">
+        <span>ℹ️ Estás en <strong>localhost</strong> (solo funciona en este equipo). Para compartir un enlace real por internet, despliega esta carpeta en Render, Railway o Fly.io (consulta el <strong>README.md</strong>).</span>
+      </div>
+
+      <nav class="nav-tabs" aria-label="Menú de administrador">
+        <button class="tab-btn active" data-atab="caller" type="button">🎙️ Cantador</button>
+        <button class="tab-btn" data-atab="sales" type="button">💰 Ventas <span class="notif-badge hidden" id="badge-admin-orders">0</span></button>
+        <button class="tab-btn" data-atab="online" type="button">🟢 En Línea <span class="notif-badge hidden" id="badge-admin-online">0</span></button>
+        <button class="tab-btn" data-atab="winners" type="button">🏆 Ganadores <span class="notif-badge hidden" id="badge-admin-claims">0</span></button>
+        <button class="tab-btn" data-atab="settings" type="button">⚙️ Ajustes / Imprimir</button>
+      </nav>
+
+      <!-- ADMIN TAB 1: CALLER -->
+      <section id="atab-caller">
+        <div class="panel" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px;">
+          <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+            <div>
+              <span class="pill-label">Forma de ganar</span>
+              <select id="admin-pattern-select">
+                <option value="blackout">Cartón Lleno</option>
+                <option value="line">1 Línea (H / V / D)</option>
+                <option value="corners">Las 4 Esquinas</option>
+                <option value="letterL">Letra L</option>
+                <option value="letterX">Letra X</option>
+                <option value="heart">Corazón ❤️</option>
+                <option value="custom">Personalizado</option>
+              </select>
+            </div>
+            <div id="admin-pattern-preview" class="mini-pattern-grid"></div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-sm" id="btn-toggle-sales-quick" type="button">🔒 Cerrar ventas</button>
+            <button class="btn btn-gold btn-sm" id="btn-admin-share-modal" type="button">🔗 Compartir enlace</button>
+            <button class="btn btn-green btn-sm" id="btn-admin-share-wa" type="button">📲 WhatsApp</button>
+            <button class="btn btn-crimson btn-sm" id="btn-admin-reset-round" type="button">🔄 Nueva Ronda</button>
+          </div>
+        </div>
+
+        <div class="host-grid">
+          <div class="panel bombo-stage">
+            <div class="bombo-top-visual">
+              <div class="cage-wrap" aria-hidden="true">
+                <div class="cage-sphere" id="admin-cage-sphere">
+                  <div class="cage-wire w1"></div>
+                  <div class="cage-wire w2"></div>
+                  <div class="cage-wire w3"></div>
+                  <div class="mini-ball" style="background:#c81e1e; top:62px; left:18px;">12</div>
+                  <div class="mini-ball" style="background:#15803d; top:52px; left:46px;">24</div>
+                  <div class="mini-ball" style="background:#b45309; top:70px; left:42px;">35</div>
+                  <div class="mini-ball" style="background:#9f1239; top:60px; left:68px;">52</div>
+                  <div class="mini-ball" style="background:#0f766e; top:42px; left:24px;">68</div>
+                </div>
+                <div class="cage-stand"></div>
+              </div>
+              <div id="admin-current-ball" class="current-ball empty">
+                <div id="admin-ball-letter" class="current-ball-letter">🎄</div>
+                <div id="admin-ball-num" class="current-ball-num" style="font-size:1.15rem;">LISTO</div>
+              </div>
+            </div>
+            <div id="admin-ball-phrase" class="current-ball-phrase">Presiona «Sacar Bola» para iniciar la ronda</div>
+
+            <div class="drawn-progress">
+              <div class="drawn-meta">
+                <span>Bolas cantadas</span>
+                <strong id="admin-drawn-counter">0 / 75</strong>
+              </div>
+              <div class="progress-track"><div id="admin-progress-fill" class="progress-fill"></div></div>
+            </div>
+
+            <div class="bombo-actions">
+              <button id="btn-draw-ball" class="btn btn-gold btn-lg" type="button" style="width:100%;">🎲 Sacar Bola</button>
+              <button id="btn-auto-toggle" class="btn" type="button" style="width:100%;">▶ Activar auto-cantado</button>
+
+              <div class="auto-controls">
+                <div class="auto-row">
+                  <span>Velocidad auto-cantado</span>
+                  <strong id="admin-auto-speed-label">6 seg</strong>
+                </div>
+                <input id="admin-auto-speed-range" type="range" min="3" max="15" value="6" style="width:100%; accent-color:var(--gold);" />
+              </div>
+
+              <div class="voice-toggles">
+                <label class="check-chip"><input id="admin-toggle-voice" type="checkbox" checked /><span>🗣️ Voz en español</span></label>
+                <label class="check-chip"><input id="admin-toggle-rhymes" type="checkbox" checked /><span>✨ Frases</span></label>
+              </div>
+              <div class="voice-picker">
+                <div class="voice-picker-row">
+                  <label for="admin-voice-select">Voz</label>
+                  <select id="admin-voice-select"><option value="">✨ Automática</option></select>
+                </div>
+                <div class="voice-picker-row">
+                  <label for="admin-voice-style">Estilo</label>
+                  <select id="admin-voice-style">
+                    <option value="warm">Cálida y alegre</option>
+                    <option value="classic">Presentadora clásica</option>
+                    <option value="festive">Animada y festiva</option>
+                    <option value="calm">Pausada y clara</option>
+                    <option value="deep">Grave y elegante</option>
+                  </select>
+                  <button class="btn btn-sm" id="btn-test-voice" type="button">Probar</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-title">
+              <span>Tablero Maestro (1 – 75)</span>
+              <span class="panel-sub">Toca una bola cantada para repetirla por voz</span>
+            </div>
+            <div id="admin-master-board" class="master-board"></div>
+            <div style="margin-top:14px; border-top:1px solid var(--border-subtle); padding-top:10px;">
+              <span class="pill-label">Últimas 5 bolas</span>
+              <div id="admin-recent-balls" class="live-recent-row"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ADMIN TAB 2: SALES & INVENTORY -->
+      <section id="atab-sales" class="hidden">
+        <div class="price-quick-bar">
+          <div>
+            <span class="pill-label" style="margin:0;">Precio actual por tabla</span>
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:2px;">
+              <strong id="adm-quick-price" style="font-size:1.35rem; color:var(--gold-light);">$1.00</strong>
+              <span id="adm-quick-sales-pill" class="status-pill available">Tienda abierta</span>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-gold btn-sm" id="btn-adm-quick-price" type="button">💲 Cambiar precio / pagos</button>
+            <button class="btn btn-sm" id="btn-adm-sales-share" type="button">🔗 Compartir tienda</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card green"><div class="kpi-label">Vendidas</div><div class="kpi-value" id="adm-kpi-sold">0</div></div>
+          <div class="kpi-card amber"><div class="kpi-label">Pendientes</div><div class="kpi-value" id="adm-kpi-pend">0</div></div>
+          <div class="kpi-card"><div class="kpi-label">Disponibles</div><div class="kpi-value" id="adm-kpi-avail">0</div></div>
+          <div class="kpi-card red"><div class="kpi-label">Bloqueadas</div><div class="kpi-value" id="adm-kpi-blocked">0</div></div>
+          <div class="kpi-card green"><div class="kpi-label">Recaudado</div><div class="kpi-value" id="adm-kpi-rev">$0</div></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">
+            <span>⏳ Solicitudes de Compra Pendientes</span>
+            <span class="panel-sub">Verifica el pago antes de aprobar</span>
+          </div>
+          <div id="admin-pending-orders" class="alert-list"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">
+            <span>🎟️ Control de Inventario de Tablas</span>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn btn-sm" id="btn-adm-select-none" type="button">Limpiar selección</button>
+              <button class="btn btn-gold btn-sm" id="btn-adm-assign-modal" type="button">➕ Asignar manual</button>
+              <button class="btn btn-crimson btn-sm" id="btn-adm-release-sel" type="button">↩ Liberar</button>
+              <button class="btn btn-sm" id="btn-adm-block-sel" type="button">🚫 Bloquear</button>
+              <button class="btn btn-green btn-sm" id="btn-adm-unblock-sel" type="button">✅ Desbloquear</button>
+            </div>
+          </div>
+          <div class="legend-row">
+            <span class="legend-item"><span class="legend-dot available"></span> Disponible</span>
+            <span class="legend-item"><span class="legend-dot selected"></span> Seleccionada</span>
+            <span class="legend-item"><span class="legend-dot pending"></span> Pendiente</span>
+            <span class="legend-item"><span class="legend-dot sold"></span> Vendida</span>
+            <span class="legend-item"><span class="legend-dot blocked"></span> Bloqueada</span>
+          </div>
+          <div class="shop-grid" id="admin-inventory-grid"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title"><span>📜 Historial de Pedidos</span></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Comprador</th>
+                  <th>Tablas</th>
+                  <th>Monto</th>
+                  <th>Pago / Ref</th>
+                  <th>Estado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="admin-orders-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ADMIN TAB 3: ONLINE USERS -->
+      <section id="atab-online" class="hidden">
+        <div class="kpi-grid">
+          <div class="kpi-card green"><div class="kpi-label">Conexiones</div><div class="kpi-value" id="onl-kpi-total">0</div></div>
+          <div class="kpi-card green"><div class="kpi-label">Jugadores en línea</div><div class="kpi-value" id="onl-kpi-players">0</div></div>
+          <div class="kpi-card amber"><div class="kpi-label">Con tablas pagadas</div><div class="kpi-value" id="onl-kpi-withcards">0</div></div>
+          <div class="kpi-card"><div class="kpi-label">Visitantes</div><div class="kpi-value" id="onl-kpi-guests">0</div></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title"><span>🟢 Personas Conectadas Ahora</span></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Persona</th>
+                  <th>Rol</th>
+                  <th>Sección</th>
+                  <th>Tablas</th>
+                  <th>Última señal</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody id="admin-online-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="panel">
+            <div class="panel-title"><span>👥 Todos los Usuarios Registrados</span></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Usuario</th>
+                    <th>Tablas</th>
+                    <th>Estado</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-users-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-title"><span>🕒 Actividad Reciente</span></div>
+            <div id="admin-activity-list" class="alert-list" style="max-height:360px; overflow-y:auto;"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ADMIN TAB 4: WINNERS & VERIFIER -->
+      <section id="atab-winners" class="hidden">
+        <div class="panel">
+          <div class="panel-title">
+            <span>🚨 Reclamos de ¡BINGO! en Vivo</span>
+            <span class="panel-sub">Verificados automáticamente contra el bombo y los pagos</span>
+          </div>
+          <div id="admin-claims-list" class="alert-list"></div>
+        </div>
+
+        <div class="two-col">
+          <div class="panel">
+            <div class="panel-title"><span>🕵️ Verificador Anti-Trampa (Tabla + Pago)</span></div>
+            <div style="display:flex; gap:8px; margin-bottom:10px;">
+              <input id="admin-verify-input" type="number" min="1" max="999" placeholder="Nº de tabla (ej: 4)" />
+              <button class="btn btn-gold" id="btn-admin-verify" type="button">Verificar</button>
+            </div>
+            <div id="admin-verify-result">
+              <p style="font-size:0.84rem; color:var(--text-muted); margin:0;">
+                Comprueba tanto los números cantados como si la tabla fue pagada y a quién pertenece.
+              </p>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-title"><span>➕ Registrar Ganador Manual (Papel)</span></div>
+            <form id="form-admin-winner">
+              <div class="form-grid">
+                <div class="field">
+                  <label class="pill-label">Nombre</label>
+                  <input id="win-name" type="text" maxlength="30" required placeholder="Ej: Abuela Rosa" />
+                </div>
+                <div class="field">
+                  <label class="pill-label">Nº Tabla</label>
+                  <input id="win-card" type="number" min="0" max="999" value="0" />
+                </div>
+                <div class="field">
+                  <label class="pill-label">Premio / Nota</label>
+                  <input id="win-prize" type="text" maxlength="60" placeholder="Ej: $20 / Canasta" />
+                </div>
+              </div>
+              <button class="btn btn-gold" type="submit" style="margin-top:10px; width:100%;">Registrar Ganador</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-top:14px;">
+          <div class="panel-title">
+            <span>🏆 Historial Oficial de Ganadores</span>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn btn-green btn-sm" id="btn-share-winners-wa" type="button">📲 WhatsApp</button>
+              <button class="btn btn-sm" id="btn-export-winners-csv" type="button">⬇ CSV</button>
+              <button class="btn btn-crimson btn-sm" id="btn-clear-winners" type="button">🗑 Borrar</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Ronda</th>
+                  <th>Ganador</th>
+                  <th>Tabla</th>
+                  <th>Figura</th>
+                  <th>Premio</th>
+                  <th>Bolas</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="admin-winners-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ADMIN TAB 5: SETTINGS & CONTROLLED PRINT -->
+      <section id="atab-settings" class="hidden">
+        <div class="two-col">
+          <div class="panel">
+            <div class="panel-title"><span>⚙️ Configuración de la Venta y Partida</span></div>
+            <form id="form-admin-settings">
+              <div class="form-grid">
+                <div class="field">
+                  <label class="pill-label">Nombre del Bingo</label>
+                  <input id="set-title" type="text" maxlength="36" />
+                </div>
+                <div class="field">
+                  <label class="pill-label">Código de Partida</label>
+                  <input id="set-room" class="code-input" type="text" maxlength="12" />
+                </div>
+                <div class="field">
+                  <label class="pill-label">Total de tablas (10–999)</label>
+                  <input id="set-total-cards" type="number" min="10" max="999" />
+                </div>
+                <div class="field">
+                  <label class="pill-label">Precio por tabla</label>
+                  <input id="set-price" type="number" min="0" step="0.01" />
+                </div>
+                <div class="field">
+                  <label class="pill-label">Moneda</label>
+                  <input id="set-currency" type="text" maxlength="8" placeholder="$ / Bs." />
+                </div>
+                <div class="field">
+                  <label class="pill-label">Máx. tablas / jugador</label>
+                  <input id="set-max-per" type="number" min="1" max="200" />
+                </div>
+                <div class="field">
+                  <label class="pill-label">Expirar reserva (min, 0=no)</label>
+                  <input id="set-expire-min" type="number" min="0" max="1440" />
+                </div>
+                <div class="field">
+                  <label class="pill-label">Tu WhatsApp (comprobantes)</label>
+                  <input id="set-admin-wa" type="tel" maxlength="18" placeholder="Ej: 584141234567" />
+                </div>
+              </div>
+              <div class="field" style="margin-top:10px;">
+                <label class="pill-label">Instrucciones de pago (Pago Móvil / Zelle / Transferencia)</label>
+                <textarea id="set-payment-info" maxlength="260"></textarea>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; gap:14px; margin:12px 0;">
+                <label class="check-chip"><input id="set-sales-open" type="checkbox" /><span>Tienda abierta para compras</span></label>
+                <label class="check-chip"><input id="set-strict-daub" type="checkbox" /><span>Solo marcar bolas ya cantadas</span></label>
+              </div>
+              <button class="btn btn-gold" type="submit" style="width:100%;">Guardar Configuración</button>
+            </form>
+          </div>
+
+          <div class="panel">
+            <div class="panel-title"><span>🔐 Seguridad del Administrador</span></div>
+            <form id="form-admin-pin">
+              <div class="field" style="margin-bottom:10px;">
+                <label class="pill-label">PIN actual</label>
+                <input id="pin-current" type="password" inputmode="numeric" required />
+              </div>
+              <div class="field" style="margin-bottom:12px;">
+                <label class="pill-label">Nuevo PIN (4–12 dígitos)</label>
+                <input id="pin-new" type="password" inputmode="numeric" minlength="4" maxlength="12" required />
+              </div>
+              <button class="btn btn-green" type="submit" style="width:100%;">Actualizar PIN</button>
+            </form>
+
+            <hr style="border:none; border-top:1px solid var(--border-subtle); margin:18px 0;" />
+            <div class="panel-title"><span>🔄 Control de Ronda</span></div>
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <button class="btn btn-gold" id="btn-set-round-keep" type="button">Nueva Ronda (conservar tablas vendidas)</button>
+              <button class="btn btn-crimson" id="btn-set-round-reset" type="button">Reiniciar Ronda + Liberar TODAS las tablas</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-top:14px;">
+          <div class="panel-title">
+            <span>🖨️ Impresión Controlada de Tablas (Solo Admin)</span>
+            <span class="panel-sub">Incluye código HMAC anti-falsificación</span>
+          </div>
+          <div class="no-print" style="display:flex; flex-wrap:wrap; align-items:end; gap:10px; margin-bottom:14px;">
+            <div class="field" style="width:180px;">
+              <label class="pill-label">Qué imprimir</label>
+              <select id="print-mode">
+                <option value="sold">Solo tablas vendidas</option>
+                <option value="available">Solo disponibles</option>
+                <option value="range">Rango específico</option>
+              </select>
+            </div>
+            <div class="field" style="width:110px;">
+              <label class="pill-label">Desde #</label>
+              <input id="print-start" type="number" min="1" max="999" value="1" />
+            </div>
+            <div class="field" style="width:110px;">
+              <label class="pill-label">Cantidad</label>
+              <input id="print-count" type="number" min="1" max="48" value="8" />
+            </div>
+            <div class="field" style="width:150px;">
+              <label class="pill-label">Tamaño hoja</label>
+              <select id="print-layout">
+                <option value="per4">4 por hoja</option>
+                <option value="per2">2 por hoja (grande)</option>
+              </select>
+            </div>
+            <button class="btn" id="btn-load-print" type="button">Cargar vista previa</button>
+            <button class="btn btn-gold" id="btn-print-now" type="button">🖨️ Imprimir / PDF</button>
+          </div>
+          <div id="admin-print-sheet" class="print-sheet per4"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL -->
+  <div id="modal-backdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <h2 id="modal-title">Título</h2>
+      <div id="modal-body"></div>
+      <div id="modal-actions" class="modal-actions"></div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: gameover-bingo-pro
+    runtime: node
+    plan: free
+    buildCommand: ""
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ADMIN_PIN
+        sync: false
+      - key: DATA_DIR
+        value: /app/data
+    # Para conservar ventas y usuarios al reiniciar (en plan Starter de Render), descomenta:
+    # disk:
+    #   name: bingo-data
+    #   mountPath: /app/data
+    #   sizeGB: 1
