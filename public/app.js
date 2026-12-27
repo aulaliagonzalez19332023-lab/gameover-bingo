@@ -87,6 +87,12 @@
     settings: 'Ajustes'
   };
 
+  const AUTO_WIN_MODE_DESC = {
+    pause: 'Detiene el bombo, bloquea la ronda y te avisa para confirmar o resolver empates.',
+    announce: 'Detiene el bombo, bloquea la ronda y anuncia el ganador al instante con confeti y fanfarria.',
+    off: 'No detiene el bombo automáticamente; los jugadores deben pulsar ¡BINGO! y tú verificas.'
+  };
+
   /* ============================================================
      CLIENT SESSION & LOCAL PREFS
      ============================================================ */
@@ -476,7 +482,7 @@
       if (payload.state) applyState(payload.state, true);
       if (payload.ball) {
         playBallPop();
-        if (appState?.role === 'admin') {
+        if (appState?.role === 'admin' && payload.lockReason !== 'winner_announced') {
           const phrase = appState.settings?.rhymesOn ? (CALLOUT_PHRASES[payload.ball] || '') : '';
           speak(phrase ? `¡${payload.letter}, ${payload.ball}! ${phrase}` : `¡${payload.letter}, ${payload.ball}!`);
         }
@@ -498,6 +504,17 @@
       } else if (alert.kind === 'bingo_claim') {
         playFanfare();
         showToast(`🚨 ¡${alert.claim.playerName} gritó BINGO con Tabla #${alert.claim.cardNumber}!`);
+      } else if (alert.kind === 'auto_bingo_detected') {
+        playFanfare();
+        const list = Array.isArray(alert.winners) ? alert.winners : [];
+        const summary = list.map((w) => `${w.name} (#${w.cardNumber})`).join(', ');
+        const prefix = alert.isTie ? `⏸️ ¡EMPATE (${list.length} tablas) en ${alert.letter}-${alert.ball}!` : `⏸️ ¡BINGO en ${alert.letter}-${alert.ball}!`;
+        showToast(`${prefix} ${summary} — Bombo detenido.`);
+        speak(
+          alert.isTie
+            ? `Atención administrador: posible empate en ${list.length} tablas con la bola ${alert.letter} ${alert.ball}.`
+            : `Atención administrador: posible bingo en la tabla ${list[0]?.cardNumber || ''} de ${list[0]?.name || ''}.`
+        );
       }
     });
     sse.addEventListener('player_alert', (ev) => {
@@ -506,19 +523,41 @@
       showToast(alert.message, alert.kind === 'order_rejected' || alert.kind === 'claim_rejected');
     });
     sse.addEventListener('winner_announced', (ev) => {
-      const { winner } = JSON.parse(ev.data);
+      const data = JSON.parse(ev.data);
+      const list = Array.isArray(data.winners) && data.winners.length
+        ? data.winners
+        : (data.winner ? [data.winner] : []);
+      if (!list.length) return;
+      const isTie = list.length > 1;
       playFanfare();
       launchConfetti();
+      if (isTie) {
+        setTimeout(launchConfetti, 450);
+      }
+      if (appState?.role === 'admin' && data.auto) {
+        const names = list.map((w) => w.name).join(' y ');
+        speak(isTie ? `¡Bingo automático! Tenemos empate entre ${names}.` : `¡Bingo automático! Ganó ${list[0].name} con la tabla ${list[0].cardNumber}.`);
+      }
+      const winnersHtml = list.map((w) => `
+        <div class="lock-winner-chip" style="justify-content:center; width:100%; padding:10px 12px; font-size:0.95rem;">
+          <span style="font-size:1.5rem;">${escapeHtml(w.avatar || '🎉')}</span>
+          <div style="text-align:left;">
+            <div style="font-weight:900; color:var(--gold-light);">${escapeHtml(w.name)}</div>
+            <div style="font-size:0.8rem; color:var(--text-soft);">
+              Tabla <strong>#${w.cardNumber || '—'}</strong> · ${escapeHtml(PATTERN_LABELS[w.pattern] || w.pattern)} · ${w.drawnCount || 0} bolas
+            </div>
+            ${w.prize ? `<div class="status-pill info" style="margin-top:4px; display:inline-block;">🎁 ${escapeHtml(w.prize)}</div>` : ''}
+          </div>
+        </div>
+      `).join('');
       openModal({
-        title: '🏆 ¡¡TENEMOS GANADOR!!',
+        title: isTie ? `🏆 ¡¡EMPATE — ${list.length} GANADORES!!` : '🏆 ¡¡TENEMOS GANADOR!!',
         bodyHtml: `
           <div style="text-align:center;">
-            <div style="font-size:2.8rem; margin:4px 0;">${escapeHtml(winner.avatar || '🎉')}</div>
-            <div style="font-size:1.35rem; font-weight:900; color:var(--gold-light);">${escapeHtml(winner.name)}</div>
-            <p style="margin:6px 0; color:var(--text-soft);">
-              Tabla <strong>#${winner.cardNumber || '—'}</strong> · ${escapeHtml(PATTERN_LABELS[winner.pattern] || winner.pattern)}
-            </p>
-            ${winner.prize ? `<div class="status-pill info" style="margin-top:6px;">🎁 ${escapeHtml(winner.prize)}</div>` : ''}
+            ${data.auto && data.ball ? `<div class="status-pill available" style="margin-bottom:10px; display:inline-block;">🎯 Detectado en bola ${escapeHtml(data.letter)}-${data.ball}</div>` : ''}
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              ${winnersHtml}
+            </div>
           </div>`,
         actions: [{ label: '¡Felicidades!', cls: 'btn-gold' }]
       });
@@ -742,6 +781,33 @@
     }
     renderRecentBalls($('player-recent-balls'), drawn);
     renderBoard($('player-master-board'), drawn, false);
+
+    // Player round lock banner
+    const pLockEl = $('player-round-lock-banner');
+    if (pLockEl) {
+      if (round.locked) {
+        pLockEl.classList.remove('hidden', 'announced', 'finished');
+        if (round.lockReason === 'winner_pending') {
+          pLockEl.innerHTML = `<div class="lock-banner-head"><div class="lock-banner-title">⏸️ Ronda en pausa — El administrador está verificando posible ¡BINGO!${(round.autoWinnerCount || 0) > 1 ? ` (${round.autoWinnerCount} tablas)` : ''}</div></div>`;
+        } else if (round.lockReason === 'winner_announced') {
+          pLockEl.classList.add('announced');
+          const aw = Array.isArray(round.autoWinners) ? round.autoWinners : [];
+          const chips = aw.map((w) => `<span class="lock-winner-chip">${escapeHtml(w.avatar || '🏆')} <strong>${escapeHtml(w.name)}</strong> · Tabla #${w.cardNumber}</span>`).join('');
+          pLockEl.innerHTML = `
+            <div class="lock-banner-head">
+              <div class="lock-banner-title">🏆 Ronda finalizada — ${aw.length > 1 ? `¡Empate (${aw.length} ganadores)!` : '¡Ya tenemos ganador oficial!'}</div>
+            </div>
+            ${chips ? `<div class="lock-winners-list">${chips}</div>` : ''}
+          `;
+        } else {
+          pLockEl.classList.add('finished');
+          pLockEl.innerHTML = `<div class="lock-banner-head"><div class="lock-banner-title">🏁 Ronda finalizada — Salieron las 75 bolas. Esperando Nueva Ronda.</div></div>`;
+        }
+      } else {
+        pLockEl.classList.add('hidden');
+        pLockEl.innerHTML = '';
+      }
+    }
 
     // Nav badges
     const myCardsCount = appState.myCards?.length || 0;
@@ -1052,9 +1118,92 @@
     $('admin-toggle-rhymes').checked = settings.rhymesOn !== false;
     $('admin-voice-style').value = prefs.voiceStyle || 'warm';
 
+    // Auto-win mode toggle
+    const awMode = settings.autoWinMode || 'pause';
+    document.querySelectorAll('#admin-autowin-mode-seg [data-awmode]').forEach((b) =>
+      b.classList.toggle('active', b.getAttribute('data-awmode') === awMode)
+    );
+    if ($('admin-autowin-desc')) {
+      $('admin-autowin-desc').textContent = AUTO_WIN_MODE_DESC[awMode] || AUTO_WIN_MODE_DESC.pause;
+    }
+
+    // Admin round lock banner
+    const aLockEl = $('admin-round-lock-banner');
+    if (aLockEl) {
+      if (round.locked) {
+        aLockEl.classList.remove('hidden', 'announced', 'finished');
+        const aw = Array.isArray(round.autoWinners) ? round.autoWinners : [];
+        const pendRoundClaims = (appState.claims || []).filter((c) => c.status === 'pending' && c.roundNumber === round.number);
+        if (round.lockReason === 'winner_pending') {
+          const isTie = aw.length > 1 || pendRoundClaims.length > 1;
+          const chips = aw.map((w) =>
+            `<span class="lock-winner-chip">${escapeHtml(w.avatar || '🎟️')} <strong>${escapeHtml(w.name)}</strong> · Tabla <strong>#${w.cardNumber}</strong>${w.verifyCode ? ` · Cód: ${escapeHtml(w.verifyCode)}` : ''}</span>`
+          ).join('');
+          aLockEl.innerHTML = `
+            <div class="lock-banner-head">
+              <div class="lock-banner-title">
+                ${isTie ? `⏸️ ¡EMPATE DETECTADO! (${Math.max(aw.length, pendRoundClaims.length)} tablas)` : '⏸️ ¡BINGO DETECTADO! Ronda pausada y bloqueada'}
+              </div>
+              <span class="status-pill pending">Bombo detenido</span>
+            </div>
+            ${chips ? `<div class="lock-winners-list">${chips}</div>` : ''}
+            <div class="lock-banner-actions">
+              ${pendRoundClaims.length ? `<button type="button" class="btn btn-gold btn-sm" id="btn-lock-confirm-all">${pendRoundClaims.length > 1 ? `🏆 Confirmar empate (${pendRoundClaims.length}) y anunciar` : '🏆 Confirmar ganador y anunciar'}</button>` : ''}
+              <button type="button" class="btn btn-sm" id="btn-lock-go-winners">📋 Revisar en Ganadores</button>
+              ${round.drawn.length < 75 ? '<button type="button" class="btn btn-sm" id="btn-lock-unlock">▶ Descartar y seguir</button>' : ''}
+              <button type="button" class="btn btn-crimson btn-sm" id="btn-lock-new-round">🔄 Nueva Ronda</button>
+            </div>
+          `;
+          aLockEl.querySelector('#btn-lock-confirm-all')?.addEventListener('click', () => openConfirmAllClaimsModal(pendRoundClaims));
+          aLockEl.querySelector('#btn-lock-go-winners')?.addEventListener('click', () => switchAdminTab('winners'));
+          aLockEl.querySelector('#btn-lock-unlock')?.addEventListener('click', () => confirmUnlockRound());
+          aLockEl.querySelector('#btn-lock-new-round')?.addEventListener('click', () => confirmResetRound('keep_sales'));
+        } else if (round.lockReason === 'winner_announced') {
+          aLockEl.classList.add('announced');
+          const chips = aw.map((w) =>
+            `<span class="lock-winner-chip">${escapeHtml(w.avatar || '🏆')} <strong>${escapeHtml(w.name)}</strong> · Tabla <strong>#${w.cardNumber}</strong></span>`
+          ).join('');
+          aLockEl.innerHTML = `
+            <div class="lock-banner-head">
+              <div class="lock-banner-title">🏆 Ronda finalizada — ${aw.length > 1 ? `Empate anunciado (${aw.length} ganadores)` : 'Ganador oficial anunciado'}</div>
+              <span class="status-pill available">Bloqueada</span>
+            </div>
+            ${chips ? `<div class="lock-winners-list">${chips}</div>` : ''}
+            <div class="lock-banner-actions">
+              <button type="button" class="btn btn-gold btn-sm" id="btn-lock-go-winners">🏆 Ver historial</button>
+              <button type="button" class="btn btn-crimson btn-sm" id="btn-lock-new-round">🔄 Iniciar Nueva Ronda</button>
+            </div>
+          `;
+          aLockEl.querySelector('#btn-lock-go-winners')?.addEventListener('click', () => switchAdminTab('winners'));
+          aLockEl.querySelector('#btn-lock-new-round')?.addEventListener('click', () => confirmResetRound('keep_sales'));
+        } else {
+          aLockEl.classList.add('finished');
+          aLockEl.innerHTML = `
+            <div class="lock-banner-head">
+              <div class="lock-banner-title">🏁 Ronda terminada — Ya salieron las 75 bolas.</div>
+              <button type="button" class="btn btn-crimson btn-sm" id="btn-lock-new-round">🔄 Iniciar Nueva Ronda</button>
+            </div>
+          `;
+          aLockEl.querySelector('#btn-lock-new-round')?.addEventListener('click', () => confirmResetRound('keep_sales'));
+        }
+      } else {
+        aLockEl.classList.add('hidden');
+        aLockEl.innerHTML = '';
+      }
+    }
+
+    const drawBtn = $('btn-draw-ball');
+    if (drawBtn) {
+      drawBtn.disabled = !!round.locked;
+      drawBtn.textContent = round.locked ? '🔒 Ronda bloqueada' : '🎲 Sacar Bola';
+    }
+
     const autoBtn = $('btn-auto-toggle');
-    autoBtn.textContent = round.autoDrawing ? '⏸ Pausar auto-cantado' : '▶ Activar auto-cantado';
-    autoBtn.classList.toggle('btn-gold', !!round.autoDrawing);
+    autoBtn.disabled = !!round.locked;
+    autoBtn.textContent = round.locked
+      ? '🔒 Auto-cantado bloqueado'
+      : (round.autoDrawing ? '⏸ Pausar auto-cantado' : '▶ Activar auto-cantado');
+    autoBtn.classList.toggle('btn-gold', !!round.autoDrawing && !round.locked);
 
     const ballEl = $('admin-current-ball');
     if (round.drawn.length) {
@@ -1266,16 +1415,86 @@
     </div>`).join('') || '<p style="color:var(--text-muted); margin:0;">Sin actividad reciente.</p>';
   }
 
+  function openConfirmAllClaimsModal(pendingClaims) {
+    const isTie = pendingClaims.length > 1;
+    const listHtml = pendingClaims.map((c) =>
+      `<span class="lock-winner-chip">${escapeHtml(c.avatar || '🎟️')} <strong>${escapeHtml(c.playerName)}</strong> · Tabla #${c.cardNumber}</span>`
+    ).join('');
+    openModal({
+      title: isTie ? `🏆 Confirmar Empate (${pendingClaims.length} ganadores)` : '🏆 Confirmar Ganador Oficial',
+      bodyHtml: `
+        <div class="lock-winners-list" style="justify-content:center; margin-bottom:12px;">${listHtml}</div>
+        <div class="field">
+          <label class="pill-label">${isTie ? 'Premio / nota de empate (opcional)' : 'Premio (opcional)'}</label>
+          <input id="mod-win-prize" type="text" placeholder="${isTie ? 'Ej: Premio dividido / $10 c/u' : 'Ej: $20 / Canasta navideña'}" />
+        </div>`,
+      actions: [
+        { label: 'Cancelar' },
+        {
+          label: isTie ? `Confirmar ${pendingClaims.length} ganadores y anunciar` : 'Confirmar y anunciar a todos',
+          cls: 'btn-gold',
+          onClick: async () => {
+            try {
+              const res = await api('/api/admin/claims/confirm-all', {
+                method: 'POST',
+                body: { prize: $('mod-win-prize').value }
+              });
+              applyState(res.state);
+            } catch (e) { showToast(e.message, true); }
+          }
+        }
+      ]
+    });
+  }
+
+  function confirmUnlockRound() {
+    openModal({
+      title: '▶ ¿Descartar y seguir sacando bolas?',
+      bodyHtml: '<p style="margin:0; color:var(--text-soft);">Las tablas detectadas en esta pausa se descartarán para esta ronda y podrás continuar sacando bolas del bombo.</p>',
+      actions: [
+        { label: 'Cancelar' },
+        {
+          label: 'Sí, continuar ronda',
+          cls: 'btn-gold',
+          onClick: async () => {
+            try {
+              const res = await api('/api/admin/round/unlock', {
+                method: 'POST',
+                body: { dismissPending: true }
+              });
+              showToast('▶️ Ronda desbloqueada. Puedes seguir sacando bolas.');
+              applyState(res.state);
+            } catch (e) { showToast(e.message, true); }
+          }
+        }
+      ]
+    });
+  }
+
   function renderAdminWinners() {
     if (!appState || appState.role !== 'admin') return;
     const pendingClaims = (appState.claims || []).filter((c) => c.status === 'pending');
+    const confirmAllBtn = $('btn-admin-confirm-all-claims');
+    if (confirmAllBtn) {
+      const roundPend = pendingClaims.filter((c) => c.roundNumber === appState.round.number);
+      confirmAllBtn.classList.toggle('hidden', roundPend.length < 2);
+      confirmAllBtn.textContent = `🏆 Confirmar todos (${roundPend.length})`;
+      confirmAllBtn.onclick = () => openConfirmAllClaimsModal(roundPend);
+    }
+    const unlockBtn = $('btn-admin-unlock-round-win');
+    if (unlockBtn) {
+      const canUnlock = appState.round.locked && appState.round.lockReason === 'winner_pending' && appState.round.drawn.length < 75;
+      unlockBtn.classList.toggle('hidden', !canUnlock);
+      unlockBtn.onclick = () => confirmUnlockRound();
+    }
+
     const clmEl = $('admin-claims-list');
     clmEl.innerHTML = pendingClaims.length
       ? pendingClaims.map((c) => `<div class="alert-item urgent">
           <div>
             <strong>${escapeHtml(c.avatar)} ${escapeHtml(c.playerName)} — Tabla #${c.cardNumber}</strong>
             <div style="font-size:0.8rem; color:var(--text-soft);">
-              Ronda #${c.roundNumber} · ${escapeHtml(PATTERN_LABELS[c.pattern] || c.pattern)} · Verificado por el servidor (${c.drawnCount} bolas)
+              Ronda #${c.roundNumber} · ${escapeHtml(PATTERN_LABELS[c.pattern] || c.pattern)} · ${c.source === 'auto' ? '🎯 Auto-detectado en bombo' : '📣 Reclamo del jugador'} (${c.drawnCount} bolas)
             </div>
           </div>
           <div class="alert-actions">
@@ -1354,6 +1573,7 @@
     $('set-max-per').value = s.maxCardsPerPlayer;
     $('set-expire-min').value = s.autoReleaseMinutes;
     if ($('set-admin-wa')) $('set-admin-wa').value = s.adminWhatsApp || '';
+    if ($('set-auto-win-mode')) $('set-auto-win-mode').value = s.autoWinMode || 'pause';
     $('set-payment-info').value = s.paymentInfo;
     $('set-sales-open').checked = !!s.salesOpen;
     $('set-strict-daub').checked = !!s.strictDaub;
@@ -1830,20 +2050,42 @@
   };
 
   // Admin Caller controls
+  document.querySelectorAll('#admin-autowin-mode-seg [data-awmode]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const mode = b.getAttribute('data-awmode');
+      try {
+        const res = await api('/api/admin/settings', { method: 'POST', body: { autoWinMode: mode } });
+        const labels = {
+          pause: '⏸ Modo: Pausar y avisar al Admin',
+          announce: '🎉 Modo: Anuncio automático con confeti',
+          off: '✋ Modo: Detección automática desactivada'
+        };
+        showToast(labels[mode] || '✅ Modo actualizado.');
+        applyState(res.state);
+      } catch (e) { showToast(e.message, true); }
+    });
+  });
   $('btn-draw-ball').onclick = async () => {
+    if (appState?.round?.locked) {
+      return showToast('🔒 Ronda bloqueada. Confirma al ganador o inicia una Nueva Ronda.', true);
+    }
     ensureAudio();
     const cage = $('admin-cage-sphere');
     cage.classList.add('spinning');
     $('btn-draw-ball').disabled = true;
     setTimeout(async () => {
       try {
-        await api('/api/admin/draw', { method: 'POST' });
+        const res = await api('/api/admin/draw', { method: 'POST' });
+        if (res.state) applyState(res.state, true);
       } catch (e) { showToast(e.message, true); }
       cage.classList.remove('spinning');
-      $('btn-draw-ball').disabled = false;
+      $('btn-draw-ball').disabled = !!appState?.round?.locked;
     }, 420);
   };
   $('btn-auto-toggle').onclick = async () => {
+    if (!appState?.round?.autoDrawing && appState?.round?.locked) {
+      return showToast('🔒 Ronda bloqueada. Confirma al ganador o inicia una Nueva Ronda.', true);
+    }
     ensureAudio();
     try {
       await api('/api/admin/draw/auto', {
@@ -2130,6 +2372,7 @@
       maxCardsPerPlayer: parseInt($('set-max-per').value, 10) || 10,
       autoReleaseMinutes: parseInt($('set-expire-min').value, 10) || 0,
       adminWhatsApp: $('set-admin-wa')?.value.trim() || '',
+      autoWinMode: $('set-auto-win-mode')?.value || 'pause',
       paymentInfo: $('set-payment-info').value.trim(),
       salesOpen: $('set-sales-open').checked,
       strictDaub: $('set-strict-daub').checked

@@ -44,6 +44,12 @@ const PATTERN_MASKS = {
 
 const AVATARS = ['🎅', '🤶', '🎄', '⛄', '🦌', '🎁', '⭐', '🔔', '🍪', '🧸', '👑', '🎉'];
 const PAYMENT_METHODS = ['Pago Móvil', 'Transferencia', 'Zelle', 'Efectivo', 'Binance', 'Otro'];
+const AUTO_WIN_MODES = ['pause', 'announce', 'off'];
+const AUTO_WIN_MODE_LABELS = {
+  pause: 'Pausar y avisar al Admin',
+  announce: 'Anuncio automático con confeti',
+  off: 'Solo manual (desactivada)'
+};
 
 /* ============================================================
    CRYPTO & HELPERS
@@ -233,15 +239,20 @@ function createDefaultDb() {
       strictDaub: true,
       autoSpeed: 6,
       rhymesOn: true,
+      autoWinMode: 'pause', // 'pause' | 'announce' | 'off'
       adminWhatsApp: '',
       paymentInfo: 'Pago Móvil / Transferencia / Zelle · Envía tu referencia exacta para aprobar tus tablas.'
     },
     round: {
       number: 1,
-      status: 'waiting', // waiting | playing | finished
+      status: 'waiting', // waiting | playing | paused | finished
       drawn: [],
       pattern: 'blackout',
       customMask: [0, 4, 6, 8, 12, 16, 18, 20, 24],
+      locked: false,
+      lockReason: null, // 'winner_pending' | 'winner_announced' | 'all_drawn' | null
+      autoWinners: [],
+      ignoredCards: [],
       startedAt: null,
       updatedAt: Date.now()
     },
@@ -266,12 +277,19 @@ function loadDb() {
   try {
     const raw = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
     const base = createDefaultDb();
+    const mergedSettings = { ...base.settings, ...(raw.settings || {}) };
+    if (!AUTO_WIN_MODES.includes(mergedSettings.autoWinMode)) mergedSettings.autoWinMode = 'pause';
+    const mergedRound = { ...base.round, ...(raw.round || {}) };
+    mergedRound.locked = !!mergedRound.locked;
+    mergedRound.lockReason = mergedRound.locked ? (mergedRound.lockReason || 'winner_pending') : null;
+    mergedRound.autoWinners = Array.isArray(mergedRound.autoWinners) ? mergedRound.autoWinners : [];
+    mergedRound.ignoredCards = Array.isArray(mergedRound.ignoredCards) ? mergedRound.ignoredCards : [];
     return {
       ...base,
       ...raw,
       security: { ...base.security, ...(raw.security || {}) },
-      settings: { ...base.settings, ...(raw.settings || {}) },
-      round: { ...base.round, ...(raw.round || {}) },
+      settings: mergedSettings,
+      round: mergedRound,
       users: raw.users || {},
       sessions: raw.sessions || {},
       cards: raw.cards || {},
@@ -589,10 +607,12 @@ function buildStateForSession(sess) {
     autoReleaseMinutes: db.settings.autoReleaseMinutes,
     salesOpen: db.settings.salesOpen,
     strictDaub: db.settings.strictDaub,
+    autoWinMode: AUTO_WIN_MODES.includes(db.settings.autoWinMode) ? db.settings.autoWinMode : 'pause',
     adminWhatsApp: db.settings.adminWhatsApp || '',
     paymentInfo: db.settings.paymentInfo
   };
 
+  const rawAutoWinners = Array.isArray(db.round.autoWinners) ? db.round.autoWinners : [];
   const publicRound = {
     number: db.round.number,
     status: db.round.status,
@@ -601,6 +621,18 @@ function buildStateForSession(sess) {
     patternLabel: PATTERN_LABELS[db.round.pattern] || 'Cartón Lleno',
     customMask: db.round.customMask,
     autoDrawing: !!autoDrawInterval,
+    locked: !!db.round.locked,
+    lockReason: db.round.locked ? (db.round.lockReason || 'winner_pending') : null,
+    autoWinnerCount: rawAutoWinners.length,
+    autoWinners: db.round.lockReason === 'winner_announced'
+      ? rawAutoWinners.map((w) => ({
+          cardNumber: w.cardNumber,
+          name: w.name,
+          avatar: w.avatar,
+          pattern: w.pattern,
+          drawnCount: w.drawnCount
+        }))
+      : [],
     startedAt: db.round.startedAt,
     updatedAt: db.round.updatedAt
   };
@@ -667,7 +699,10 @@ function buildStateForSession(sess) {
         rhymesOn: db.settings.rhymesOn,
         usingDefaultAdminPin: !!db.security.isDefaultPin
       },
-      round: publicRound,
+      round: {
+        ...publicRound,
+        autoWinners: rawAutoWinners
+      },
       sales,
       shopCards: adminCards,
       orders: db.orders.slice(0, 150),
@@ -822,47 +857,246 @@ function pushFreshState(event = 'state', extra = {}) {
 /* ============================================================
    GAME ACTIONS (SHARED BETWEEN REST & AUTO-DRAW)
    ============================================================ */
-function stopAutoDraw() {
+function stopAutoDraw(persist = true) {
   if (autoDrawInterval) {
     clearInterval(autoDrawInterval);
     autoDrawInterval = null;
     db.round.updatedAt = Date.now();
-    saveDb();
+    if (persist) saveDb();
   }
 }
 
+function getRoundLockError() {
+  if (!db.round.locked) return null;
+  if (db.round.lockReason === 'winner_pending') {
+    return 'Ronda bloqueada: se detectó BINGO en tabla(s) vendida(s). Confirma al ganador o inicia una Nueva Ronda.';
+  }
+  if (db.round.lockReason === 'winner_announced') {
+    return 'Ronda finalizada: ya se anunció ganador oficial. Inicia una Nueva Ronda para sacar más bolas.';
+  }
+  return 'Ya salieron las 75 bolas. Inicia una Nueva Ronda para continuar.';
+}
+
+function detectWinningSoldCards() {
+  if (db.round.drawn.length === 0) return [];
+  const drawnSet = new Set(db.round.drawn);
+  const ignoredSet = new Set(Array.isArray(db.round.ignoredCards) ? db.round.ignoredCards : []);
+  const lastBall = db.round.drawn[db.round.drawn.length - 1] || null;
+  const matches = [];
+
+  for (let n = 1; n <= db.settings.totalCards; n++) {
+    const rec = db.cards[String(n)];
+    if (!rec || rec.status !== 'sold') continue;
+    if (ignoredSet.has(n)) continue;
+
+    const card = generateCard(db.settings.roomCode, n);
+    const evalRes = evaluatePattern(
+      (idx) => idx === 12 || drawnSet.has(card.cells[idx]),
+      db.round.pattern,
+      db.round.customMask
+    );
+    if (evalRes.won) {
+      const user = rec.ownerUserId ? db.users[rec.ownerUserId] : null;
+      matches.push({
+        cardNumber: n,
+        ownerUserId: rec.ownerUserId || null,
+        name: user ? user.name : (rec.ownerName || `Tabla #${n}`),
+        avatar: user ? user.avatar : '🎟️',
+        phone: user ? user.phone : (rec.ownerPhone || ''),
+        pattern: db.round.pattern,
+        drawnCount: db.round.drawn.length,
+        lastBall,
+        verifyCode: getCardVerifyCode(db.settings.roomCode, n)
+      });
+    }
+  }
+  return matches;
+}
+
 function drawNextBall() {
+  if (db.round.locked) {
+    stopAutoDraw();
+    return { done: true, locked: true, lockReason: db.round.lockReason, ball: null };
+  }
+
   const drawnSet = new Set(db.round.drawn);
   const remaining = [];
   for (let n = 1; n <= 75; n++) {
     if (!drawnSet.has(n)) remaining.push(n);
   }
   if (remaining.length === 0) {
-    stopAutoDraw();
+    stopAutoDraw(false);
     db.round.status = 'finished';
+    db.round.locked = true;
+    db.round.lockReason = 'all_drawn';
+    db.round.updatedAt = Date.now();
     saveDb();
-    return { done: true, ball: null };
+    pushFreshState('state', { reason: 'all_drawn' });
+    return { done: true, locked: true, lockReason: 'all_drawn', ball: null };
   }
 
   const picked = remaining[crypto.randomInt(0, remaining.length)];
+  const letter = getLetterForNumber(picked);
   db.round.drawn.push(picked);
   if (db.round.status === 'waiting') {
     db.round.status = 'playing';
     db.round.startedAt = db.round.startedAt || Date.now();
   }
   db.round.updatedAt = Date.now();
-  if (db.round.drawn.length === 75) {
-    stopAutoDraw();
-    db.round.status = 'finished';
+  logActivity('ball_drawn', `Salió la bola ${letter}-${picked}`);
+
+  const autoMode = AUTO_WIN_MODES.includes(db.settings.autoWinMode) ? db.settings.autoWinMode : 'pause';
+  if (autoMode !== 'off') {
+    const detected = detectWinningSoldCards();
+    if (detected.length > 0) {
+      stopAutoDraw(false);
+      const now = Date.now();
+      const summary = detected.map((w) => `${w.name} (#${w.cardNumber})`).join(', ');
+      db.round.locked = true;
+      db.round.autoWinners = detected;
+      db.round.updatedAt = now;
+
+      if (autoMode === 'announce') {
+        db.round.status = 'finished';
+        db.round.lockReason = 'winner_announced';
+        const createdWinners = [];
+        for (const w of detected) {
+          const existingClaim = db.claims.find(
+            (c) => c.roundNumber === db.round.number && c.cardNumber === w.cardNumber && c.status === 'pending'
+          );
+          if (existingClaim) {
+            existingClaim.status = 'confirmed';
+            existingClaim.resolvedAt = now;
+          }
+          const dupWin = db.winners.find(
+            (x) => x.roundNumber === db.round.number && x.roomCode === db.settings.roomCode && x.cardNumber === w.cardNumber
+          );
+          if (dupWin) {
+            createdWinners.push(dupWin);
+            continue;
+          }
+          const winner = {
+            id: uid('win'),
+            roundNumber: db.round.number,
+            roomCode: db.settings.roomCode,
+            cardNumber: w.cardNumber,
+            userId: w.ownerUserId || null,
+            name: w.name,
+            avatar: w.avatar || '🏆',
+            pattern: db.round.pattern,
+            prize: '',
+            drawnCount: db.round.drawn.length,
+            source: 'auto',
+            createdAt: now
+          };
+          db.winners.unshift(winner);
+          createdWinners.push(winner);
+        }
+        logActivity(
+          'winner',
+          `🏆 ¡BINGO AUTOMÁTICO! Bola ${letter}-${picked} completó: ${summary}. Ronda bloqueada.`
+        );
+        saveDb();
+        pushFreshState('ball_drawn', {
+          ball: picked,
+          letter,
+          locked: true,
+          lockReason: 'winner_announced',
+          autoWinnersCount: detected.length
+        });
+        if (createdWinners.length > 0) {
+          broadcastAll('winner_announced', {
+            winner: createdWinners[0],
+            winners: createdWinners,
+            auto: true,
+            ball: picked,
+            letter
+          });
+        }
+        return {
+          done: true,
+          locked: true,
+          lockReason: 'winner_announced',
+          autoWinners: detected,
+          winners: createdWinners,
+          ball: picked,
+          letter
+        };
+      }
+
+      // Default mode: 'pause' — stop drum, lock round, create pending claims & alert Admin
+      db.round.status = 'paused';
+      db.round.lockReason = 'winner_pending';
+      for (const w of detected) {
+        const dupClaim = db.claims.find(
+          (c) =>
+            c.roundNumber === db.round.number &&
+            c.cardNumber === w.cardNumber &&
+            c.status === 'pending'
+        );
+        if (!dupClaim) {
+          db.claims.unshift({
+            id: uid('clm'),
+            roundNumber: db.round.number,
+            roomCode: db.settings.roomCode,
+            cardNumber: w.cardNumber,
+            userId: w.ownerUserId || null,
+            playerName: w.name,
+            avatar: w.avatar || '🎟️',
+            pattern: db.round.pattern,
+            drawnCount: db.round.drawn.length,
+            source: 'auto',
+            status: 'pending',
+            createdAt: now,
+            resolvedAt: null,
+            rejectReason: null
+          });
+        }
+      }
+      logActivity(
+        'auto_bingo_detected',
+        `⏸️ ¡BINGO detectado en bola ${letter}-${picked}! Bombo detenido y ronda bloqueada (${summary}). Esperando confirmación del Admin.`
+      );
+      saveDb();
+      pushFreshState('ball_drawn', {
+        ball: picked,
+        letter,
+        locked: true,
+        lockReason: 'winner_pending',
+        autoWinnersCount: detected.length
+      });
+      broadcastToRole('admin', 'admin_alert', {
+        kind: 'auto_bingo_detected',
+        ball: picked,
+        letter,
+        winners: detected,
+        isTie: detected.length > 1
+      });
+      return {
+        done: true,
+        locked: true,
+        lockReason: 'winner_pending',
+        autoWinners: detected,
+        ball: picked,
+        letter
+      };
+    }
   }
-  logActivity('ball_drawn', `Salió la bola ${getLetterForNumber(picked)}-${picked}`);
+
+  if (db.round.drawn.length === 75) {
+    stopAutoDraw(false);
+    db.round.status = 'finished';
+    db.round.locked = true;
+    db.round.lockReason = 'all_drawn';
+  }
   saveDb();
-  pushFreshState('ball_drawn', { ball: picked, letter: getLetterForNumber(picked) });
-  return { done: false, ball: picked, letter: getLetterForNumber(picked) };
+  pushFreshState('ball_drawn', { ball: picked, letter });
+  return { done: db.round.locked, locked: !!db.round.locked, lockReason: db.round.lockReason, ball: picked, letter };
 }
 
 function startAutoDraw() {
-  stopAutoDraw();
+  stopAutoDraw(false);
+  if (db.round.locked || db.round.drawn.length >= 75) return;
   const ms = Math.max(3, Math.min(15, parseInt(db.settings.autoSpeed, 10) || 6)) * 1000;
   autoDrawInterval = setInterval(() => {
     const result = drawNextBall();
@@ -1447,6 +1681,28 @@ async function handleApi(req, res, urlObj) {
         rejectReason: null
       };
       db.claims.unshift(claim);
+      if (db.settings.autoWinMode !== 'off' && !db.round.locked) {
+        stopAutoDraw(false);
+        db.round.locked = true;
+        db.round.status = 'paused';
+        db.round.lockReason = 'winner_pending';
+        const existingAuto = Array.isArray(db.round.autoWinners) ? db.round.autoWinners : [];
+        if (!existingAuto.some((w) => w.cardNumber === cardNumber)) {
+          existingAuto.push({
+            cardNumber,
+            ownerUserId: u.id,
+            name: u.name,
+            avatar: u.avatar,
+            phone: u.phone,
+            pattern: db.round.pattern,
+            drawnCount: db.round.drawn.length,
+            lastBall: db.round.drawn[db.round.drawn.length - 1] || null,
+            verifyCode: getCardVerifyCode(db.settings.roomCode, cardNumber)
+          });
+          db.round.autoWinners = existingAuto;
+        }
+        db.round.updatedAt = Date.now();
+      }
       logActivity('bingo_claim', `🎉 ¡BINGO reclamado por ${u.name} (Tabla #${cardNumber})!`, { claimId: claim.id });
       saveDb();
       broadcastToRole('admin', 'admin_alert', { kind: 'bingo_claim', claim });
@@ -1514,6 +1770,16 @@ async function handleApi(req, res, urlObj) {
         if (typeof body.salesOpen === 'boolean') db.settings.salesOpen = body.salesOpen;
         if (typeof body.strictDaub === 'boolean') db.settings.strictDaub = body.strictDaub;
         if (typeof body.rhymesOn === 'boolean') db.settings.rhymesOn = body.rhymesOn;
+        let autoWinModeChanged = false;
+        if (typeof body.autoWinMode === 'string') {
+          if (!AUTO_WIN_MODES.includes(body.autoWinMode)) {
+            return sendJson(res, 400, { error: 'Modo de detección inválido. Usa pause, announce u off.' });
+          }
+          if (db.settings.autoWinMode !== body.autoWinMode) {
+            db.settings.autoWinMode = body.autoWinMode;
+            autoWinModeChanged = true;
+          }
+        }
         if (body.autoSpeed !== undefined) {
           db.settings.autoSpeed = Math.max(3, Math.min(15, parseInt(body.autoSpeed, 10) || 6));
           if (autoDrawInterval) startAutoDraw();
@@ -1526,12 +1792,18 @@ async function handleApi(req, res, urlObj) {
         }
         if (priceChanged) {
           logActivity('price_changed', `💲 Precio actualizado a ${db.settings.currency}${Number(db.settings.cardPrice).toFixed(2)} por tabla.`);
+        } else if (autoWinModeChanged) {
+          logActivity('settings', `🎯 Detección automática cambiada a: ${AUTO_WIN_MODE_LABELS[db.settings.autoWinMode]}.`);
         } else {
           logActivity('settings', 'El administrador actualizó la configuración.');
         }
         saveDb();
-        pushFreshState('state', { reason: priceChanged ? 'price_changed' : 'settings_updated', priceChanged });
-        return sendJson(res, 200, { ok: true, priceChanged, state: buildStateForSession(auth.sess) });
+        pushFreshState('state', {
+          reason: priceChanged ? 'price_changed' : (autoWinModeChanged ? 'autowin_mode_changed' : 'settings_updated'),
+          priceChanged,
+          autoWinModeChanged
+        });
+        return sendJson(res, 200, { ok: true, priceChanged, autoWinModeChanged, state: buildStateForSession(auth.sess) });
       }
 
       // Change Admin PIN
@@ -1556,6 +1828,10 @@ async function handleApi(req, res, urlObj) {
 
       // Draw next ball
       if (method === 'POST' && pathname === '/api/admin/draw') {
+        const lockErr = getRoundLockError();
+        if (lockErr) {
+          return sendJson(res, 409, { error: lockErr, locked: true, lockReason: db.round.lockReason });
+        }
         const result = drawNextBall();
         return sendJson(res, 200, { ok: true, ...result, state: buildStateForSession(auth.sess) });
       }
@@ -1564,16 +1840,61 @@ async function handleApi(req, res, urlObj) {
       if (method === 'POST' && pathname === '/api/admin/draw/auto') {
         const body = await readJsonBody(req);
         if (body.enabled) {
+          const lockErr = getRoundLockError();
+          if (lockErr) {
+            return sendJson(res, 409, { error: lockErr, locked: true, lockReason: db.round.lockReason });
+          }
           if (db.round.drawn.length >= 75) {
             return sendJson(res, 400, { error: 'Ya salieron las 75 bolas. Inicia una nueva ronda.' });
           }
-          drawNextBall();
-          startAutoDraw();
+          const first = drawNextBall();
+          if (!first.done && !db.round.locked) {
+            startAutoDraw();
+          }
         } else {
           stopAutoDraw();
           pushFreshState('state', { reason: 'auto_stopped' });
         }
         return sendJson(res, 200, { ok: true, autoDrawing: !!autoDrawInterval, state: buildStateForSession(auth.sess) });
+      }
+
+      // Unlock / resume a paused round (dismissing detected/pending winners)
+      if (method === 'POST' && pathname === '/api/admin/round/unlock') {
+        if (!db.round.locked) {
+          return sendJson(res, 200, { ok: true, state: buildStateForSession(auth.sess) });
+        }
+        if (db.round.drawn.length >= 75) {
+          return sendJson(res, 400, { error: 'Ya salieron las 75 bolas. Inicia una Nueva Ronda.' });
+        }
+        const body = await readJsonBody(req);
+        const now = Date.now();
+        const ignored = new Set(Array.isArray(db.round.ignoredCards) ? db.round.ignoredCards : []);
+        const dismissPending = body.dismissPending !== false;
+
+        if (dismissPending) {
+          for (const w of Array.isArray(db.round.autoWinners) ? db.round.autoWinners : []) {
+            if (w && Number.isInteger(w.cardNumber)) ignored.add(w.cardNumber);
+          }
+          for (const c of db.claims) {
+            if (c.roundNumber === db.round.number && c.status === 'pending') {
+              ignored.add(c.cardNumber);
+              c.status = 'rejected';
+              c.rejectReason = 'Descartado por el Admin para continuar la ronda';
+              c.resolvedAt = now;
+            }
+          }
+        }
+
+        db.round.ignoredCards = Array.from(ignored);
+        db.round.locked = false;
+        db.round.lockReason = null;
+        db.round.autoWinners = [];
+        db.round.status = db.round.drawn.length > 0 ? 'playing' : 'waiting';
+        db.round.updatedAt = now;
+        logActivity('round_unlocked', `▶️ Admin desbloqueó la Ronda #${db.round.number} para seguir sacando bolas.`);
+        saveDb();
+        pushFreshState('state', { reason: 'round_unlocked' });
+        return sendJson(res, 200, { ok: true, state: buildStateForSession(auth.sess) });
       }
 
       // Change winning pattern
@@ -1598,7 +1919,7 @@ async function handleApi(req, res, urlObj) {
       if (method === 'POST' && pathname === '/api/admin/round/reset') {
         const body = await readJsonBody(req);
         const mode = body.mode === 'reset_sales' ? 'reset_sales' : 'keep_sales';
-        stopAutoDraw();
+        stopAutoDraw(false);
 
         db.round = {
           number: db.round.number + 1,
@@ -1606,6 +1927,10 @@ async function handleApi(req, res, urlObj) {
           drawn: [],
           pattern: db.round.pattern,
           customMask: db.round.customMask,
+          locked: false,
+          lockReason: null,
+          autoWinners: [],
+          ignoredCards: [],
           startedAt: null,
           updatedAt: Date.now()
         };
@@ -1903,6 +2228,71 @@ async function handleApi(req, res, urlObj) {
         });
       }
 
+      // Confirm ALL pending Bingo claims at once (tie handler)
+      if (method === 'POST' && pathname === '/api/admin/claims/confirm-all') {
+        const pending = db.claims.filter((c) => c.status === 'pending' && c.roundNumber === db.round.number);
+        if (!pending.length) {
+          return sendJson(res, 404, { error: 'No hay reclamos pendientes en la ronda actual.' });
+        }
+        const body = await readJsonBody(req);
+        const prize = sanitizeText(body.prize, 60);
+        const now = Date.now();
+        stopAutoDraw(false);
+
+        const createdWinners = [];
+        for (const claim of pending) {
+          claim.status = 'confirmed';
+          claim.resolvedAt = now;
+          const dupWin = db.winners.find(
+            (x) => x.roundNumber === claim.roundNumber && x.roomCode === claim.roomCode && x.cardNumber === claim.cardNumber
+          );
+          if (dupWin) {
+            createdWinners.push(dupWin);
+            continue;
+          }
+          const winner = {
+            id: uid('win'),
+            roundNumber: claim.roundNumber,
+            roomCode: claim.roomCode,
+            cardNumber: claim.cardNumber,
+            userId: claim.userId || null,
+            name: claim.playerName,
+            avatar: claim.avatar || '🏆',
+            pattern: claim.pattern,
+            prize,
+            drawnCount: claim.drawnCount,
+            source: claim.source === 'auto' ? 'auto' : 'online',
+            createdAt: now
+          };
+          db.winners.unshift(winner);
+          createdWinners.push(winner);
+        }
+
+        db.round.locked = true;
+        db.round.status = 'finished';
+        db.round.lockReason = 'winner_announced';
+        db.round.autoWinners = createdWinners.map((w) => ({
+          cardNumber: w.cardNumber,
+          ownerUserId: w.userId || null,
+          name: w.name,
+          avatar: w.avatar,
+          pattern: w.pattern,
+          drawnCount: w.drawnCount
+        }));
+        db.round.updatedAt = now;
+
+        const summary = createdWinners.map((w) => `${w.avatar} ${w.name} (#${w.cardNumber})`).join(', ');
+        logActivity('winner', `🏆 ¡${createdWinners.length > 1 ? 'EMPATE CONFIRMADO' : 'GANADOR OFICIAL'}! ${summary}.`);
+        saveDb();
+        broadcastAll('winner_announced', {
+          winner: createdWinners[0],
+          winners: createdWinners,
+          auto: false
+        });
+        pushFreshState('state', { reason: 'winner_confirmed' });
+        return sendJson(res, 200, { ok: true, winners: createdWinners, state: buildStateForSession(auth.sess) });
+      }
+
       // Confirm Bingo claim
       const confirmClaimMatch = pathname.match(/^\/api\/admin\/claims\/([^/]+)\/confirm$/);
       if (method === 'POST' && confirmClaimMatch) {
@@ -1913,28 +2303,53 @@ async function handleApi(req, res, urlObj) {
         }
         const body = await readJsonBody(req);
         const prize = sanitizeText(body.prize, 60);
+        const now = Date.now();
         claim.status = 'confirmed';
-        claim.resolvedAt = Date.now();
-        stopAutoDraw();
+        claim.resolvedAt = now;
+        stopAutoDraw(false);
 
         const winner = {
           id: uid('win'),
           roundNumber: claim.roundNumber,
           roomCode: claim.roomCode,
           cardNumber: claim.cardNumber,
-          userId: claim.userId,
+          userId: claim.userId || null,
           name: claim.playerName,
-          avatar: claim.avatar,
+          avatar: claim.avatar || '🏆',
           pattern: claim.pattern,
           prize,
           drawnCount: claim.drawnCount,
-          source: 'online',
-          createdAt: Date.now()
+          source: claim.source === 'auto' ? 'auto' : 'online',
+          createdAt: now
         };
         db.winners.unshift(winner);
+        if (claim.roundNumber === db.round.number) {
+          db.round.locked = true;
+          db.round.status = 'finished';
+          db.round.lockReason = 'winner_announced';
+          const roundConfirmed = db.winners
+            .filter((w) => w.roundNumber === db.round.number && w.roomCode === db.settings.roomCode)
+            .map((w) => ({
+              cardNumber: w.cardNumber,
+              ownerUserId: w.userId || null,
+              name: w.name,
+              avatar: w.avatar,
+              pattern: w.pattern,
+              drawnCount: w.drawnCount
+            }));
+          db.round.autoWinners = roundConfirmed.length ? roundConfirmed : [{
+            cardNumber: winner.cardNumber,
+            ownerUserId: winner.userId || null,
+            name: winner.name,
+            avatar: winner.avatar,
+            pattern: winner.pattern,
+            drawnCount: winner.drawnCount
+          }];
+          db.round.updatedAt = now;
+        }
         logActivity('winner', `🏆 ¡GANADOR OFICIAL! ${winner.avatar} ${winner.name} con Tabla #${winner.cardNumber} (${PATTERN_LABELS[winner.pattern]}).`);
         saveDb();
-        broadcastAll('winner_announced', { winner });
+        broadcastAll('winner_announced', { winner, winners: [winner] });
         pushFreshState('state', { reason: 'winner_confirmed' });
         return sendJson(res, 200, { ok: true, winner, state: buildStateForSession(auth.sess) });
       }
@@ -1951,11 +2366,22 @@ async function handleApi(req, res, urlObj) {
         claim.status = 'rejected';
         claim.rejectReason = sanitizeText(body.reason, 100) || 'No validado por el administrador';
         claim.resolvedAt = Date.now();
+        if (claim.roundNumber === db.round.number) {
+          const ignored = new Set(Array.isArray(db.round.ignoredCards) ? db.round.ignoredCards : []);
+          ignored.add(claim.cardNumber);
+          db.round.ignoredCards = Array.from(ignored);
+          if (Array.isArray(db.round.autoWinners)) {
+            db.round.autoWinners = db.round.autoWinners.filter((w) => w.cardNumber !== claim.cardNumber);
+          }
+          db.round.updatedAt = Date.now();
+        }
         saveDb();
-        broadcastToUser(claim.userId, 'player_alert', {
-          kind: 'claim_rejected',
-          message: `Tu reclamo de Tabla #${claim.cardNumber} fue rechazado: ${claim.rejectReason}`
-        });
+        if (claim.userId) {
+          broadcastToUser(claim.userId, 'player_alert', {
+            kind: 'claim_rejected',
+            message: `Tu reclamo de Tabla #${claim.cardNumber} fue rechazado: ${claim.rejectReason}`
+          });
+        }
         pushFreshState('state', { reason: 'claim_rejected' });
         return sendJson(res, 200, { ok: true, state: buildStateForSession(auth.sess) });
       }

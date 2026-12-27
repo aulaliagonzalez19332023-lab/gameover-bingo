@@ -69,6 +69,8 @@
         <button class="btn btn-sm" id="btn-toggle-player-board" type="button">📊 Ver tablero 1–75</button>
       </div>
 
+      <div id="player-round-lock-banner" class="round-lock-banner hidden"></div>
+
       <div class="panel hidden" id="player-board-drawer">
         <div class="panel-title">
           <span>Tablero en Vivo (Solo lectura)</span>
@@ -328,6 +330,20 @@
           </div>
         </div>
 
+        <div class="autowin-bar">
+          <div class="autowin-bar-label">
+            <span class="pill-label" style="margin:0;">🎯 Detección automática en cada bola</span>
+            <small id="admin-autowin-desc">Detiene el bombo, bloquea la ronda y te avisa para confirmar o resolver empates.</small>
+          </div>
+          <div class="segmented autowin-seg" id="admin-autowin-mode-seg" role="group" aria-label="Modo de detección automática">
+            <button type="button" class="seg-btn active" data-awmode="pause">⏸ Pausar y confirmar</button>
+            <button type="button" class="seg-btn" data-awmode="announce">🎉 Auto-anunciar</button>
+            <button type="button" class="seg-btn" data-awmode="off">✋ Manual</button>
+          </div>
+        </div>
+
+        <div id="admin-round-lock-banner" class="round-lock-banner admin hidden"></div>
+
         <div class="host-grid">
           <div class="panel bombo-stage">
             <div class="bombo-top-visual">
@@ -539,8 +555,14 @@
       <section id="atab-winners" class="hidden">
         <div class="panel">
           <div class="panel-title">
-            <span>🚨 Reclamos de ¡BINGO! en Vivo</span>
-            <span class="panel-sub">Verificados automáticamente contra el bombo y los pagos</span>
+            <div>
+              <span>🚨 Reclamos de ¡BINGO! en Vivo</span>
+              <span class="panel-sub" style="display:block;">Verificados automáticamente contra el bombo y los pagos</span>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn btn-gold btn-sm hidden" id="btn-admin-confirm-all-claims" type="button">🏆 Confirmar todos (empate)</button>
+              <button class="btn btn-sm hidden" id="btn-admin-unlock-round-win" type="button">▶ Descartar y seguir</button>
+            </div>
           </div>
           <div id="admin-claims-list" class="alert-list"></div>
         </div>
@@ -648,6 +670,14 @@
                   <label class="pill-label">Tu WhatsApp (comprobantes)</label>
                   <input id="set-admin-wa" type="tel" maxlength="18" placeholder="Ej: 584141234567" />
                 </div>
+              </div>
+              <div class="field" style="margin-top:10px;">
+                <label class="pill-label">Detección automática de ganador en cada bola</label>
+                <select id="set-auto-win-mode">
+                  <option value="pause">⏸ Pausar y avisar al Admin (confirmar / empates)</option>
+                  <option value="announce">🎉 Anunciar ganador automáticamente (confeti y fanfarria)</option>
+                  <option value="off">✋ Desactivada (solo manual)</option>
+                </select>
               </div>
               <div class="field" style="margin-top:10px;">
                 <label class="pill-label">Instrucciones de pago (Pago Móvil / Zelle / Transferencia)</label>
