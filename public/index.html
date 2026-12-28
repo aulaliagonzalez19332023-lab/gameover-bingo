@@ -5,25 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>GAME-OVER BINGO PRO — Venta Controlada, Usuario y Administrador</title>
   <meta name="description" content="Sistema de Bingo 75 bolas con venta controlada de tablas, aprobación de pagos, panel de jugador y administrador, control de usuarios en línea y verificador anti-trampa." />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23b91c1c'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='38'%3E%F0%9F%8E%84%3C/text%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231e3a8a'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' font-family='Arial,sans-serif' font-size='36' font-weight='700' fill='%23ffe38f'%3EB%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <canvas id="snow-canvas" aria-hidden="true"></canvas>
   <canvas id="confetti-canvas" aria-hidden="true"></canvas>
-  <div class="fairy-lights" id="fairy-lights" aria-hidden="true"></div>
 
   <div class="app-shell">
     <!-- TOP HEADER -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-icon" aria-hidden="true">🎄</div>
+        <div class="brand-icon" aria-hidden="true">B</div>
         <div class="brand-text">
           <h1 id="header-app-title">GAME-OVER BINGO</h1>
           <div class="brand-sub">
             <span class="sync-dot" id="sync-dot"></span>
             <span id="sync-label">Conectando…</span>
-            <span>· Partida: <strong id="header-room-code">NAVIDAD</strong></span>
+            <span>· Partida: <strong id="header-room-code">BINGO</strong></span>
             <span>· Ronda #<strong id="header-round-num">1</strong></span>
           </div>
         </div>
@@ -36,7 +34,6 @@
         <button class="btn btn-sm" id="btn-switch-area" type="button">👑 Admin</button>
         <button class="btn btn-sm hidden" id="btn-logout" type="button">Salir</button>
         <button class="btn btn-icon" id="btn-sound-toggle" type="button" title="Sonido y voz">🔊</button>
-        <button class="btn btn-icon" id="btn-snow-toggle" type="button" title="Activar/desactivar nieve">❄️</button>
       </div>
     </header>
 
@@ -55,7 +52,7 @@
       <div class="live-banner">
         <div style="display:flex; align-items:center; gap:12px;">
           <div class="live-ball-mini empty" id="player-live-ball">
-            <small>🎄</small>
+            <small>★</small>
             <span style="font-size:0.78rem;">LISTO</span>
           </div>
           <div>
@@ -133,6 +130,10 @@
             <span class="legend-item"><span class="legend-dot blocked"></span> Bloqueada</span>
           </div>
 
+          <div class="shop-note" style="margin-bottom:12px;">
+            👀 Toca una tabla para ver y elegir sus 5x5 números. Puedes seleccionar varias; el total se calcula automáticamente.
+          </div>
+
           <div class="shop-grid" id="player-shop-grid"></div>
         </div>
 
@@ -168,10 +169,10 @@
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
               <span class="pill-label" style="margin:0;">Ficha:</span>
               <div class="segmented" id="player-token-seg">
-                <button type="button" class="seg-btn active" data-token="dot" title="Esfera">🔴</button>
+                <button type="button" class="seg-btn active" data-token="dot" title="Círculo">🔴</button>
                 <button type="button" class="seg-btn" data-token="star" title="Estrella">⭐</button>
-                <button type="button" class="seg-btn" data-token="tree" title="Pino">🎄</button>
-                <button type="button" class="seg-btn" data-token="gift" title="Regalo">🎁</button>
+                <button type="button" class="seg-btn" data-token="check" title="Visto">✔️</button>
+                <button type="button" class="seg-btn" data-token="diamond" title="Rombo">🔷</button>
               </div>
               <button class="btn btn-sm" id="btn-player-clear-marks" type="button">🧹 Limpiar marcas</button>
             </div>
@@ -361,7 +362,7 @@
                 <div class="cage-stand"></div>
               </div>
               <div id="admin-current-ball" class="current-ball empty">
-                <div id="admin-ball-letter" class="current-ball-letter">🎄</div>
+                <div id="admin-ball-letter" class="current-ball-letter">★</div>
                 <div id="admin-ball-num" class="current-ball-num" style="font-size:1.15rem;">LISTO</div>
               </div>
             </div>
@@ -389,19 +390,19 @@
 
               <div class="voice-toggles">
                 <label class="check-chip"><input id="admin-toggle-voice" type="checkbox" checked /><span>🗣️ Voz en español</span></label>
-                <label class="check-chip"><input id="admin-toggle-rhymes" type="checkbox" checked /><span>✨ Frases</span></label>
+                <label class="check-chip"><input id="admin-toggle-rhymes" type="checkbox" checked /><span>Frases</span></label>
               </div>
               <div class="voice-picker">
                 <div class="voice-picker-row">
                   <label for="admin-voice-select">Voz</label>
-                  <select id="admin-voice-select"><option value="">✨ Automática</option></select>
+                  <select id="admin-voice-select"><option value="">Automática</option></select>
                 </div>
                 <div class="voice-picker-row">
                   <label for="admin-voice-style">Estilo</label>
                   <select id="admin-voice-style">
                     <option value="warm">Cálida y alegre</option>
                     <option value="classic">Presentadora clásica</option>
-                    <option value="festive">Animada y festiva</option>
+                    <option value="lively">Animada y alegre</option>
                     <option value="calm">Pausada y clara</option>
                     <option value="deep">Grave y elegante</option>
                   </select>

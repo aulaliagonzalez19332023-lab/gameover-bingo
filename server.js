@@ -42,7 +42,7 @@ const PATTERN_MASKS = {
   heart: [1, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 22]
 };
 
-const AVATARS = ['🎅', '🤶', '🎄', '⛄', '🦌', '🎁', '⭐', '🔔', '🍪', '🧸', '👑', '🎉'];
+const AVATARS = ['😀', '😎', '🤠', '🐱', '🐶', '🦊', '⭐', '🌟', '🎈', '🎵', '👑', '🎉'];
 const PAYMENT_METHODS = ['Pago Móvil', 'Transferencia', 'Zelle', 'Efectivo', 'Binance', 'Otro'];
 const AUTO_WIN_MODES = ['pause', 'announce', 'off'];
 const AUTO_WIN_MODE_LABELS = {
@@ -78,7 +78,7 @@ function sanitizeRoom(code) {
     .toUpperCase()
     .replace(/[^A-Z0-9-]/g, '')
     .slice(0, 12);
-  return cleaned || 'NAVIDAD';
+  return cleaned || 'BINGO';
 }
 
 function sanitizePhone(phone) {
@@ -229,7 +229,7 @@ function createDefaultDb() {
     },
     settings: {
       appTitle: 'GAME-OVER BINGO',
-      roomCode: 'NAVIDAD',
+      roomCode: 'BINGO',
       totalCards: 100,
       cardPrice: 1,
       currency: '$',
@@ -586,7 +586,9 @@ function buildPublicCards() {
       number: n,
       status: rec.status,
       ownerLabel: rec.status === 'available' || rec.status === 'blocked' ? null : maskName(rec.ownerName),
-      reservedUntil: rec.status === 'pending' ? rec.reservedUntil : null
+      reservedUntil: rec.status === 'pending' ? rec.reservedUntil : null,
+      // 5x5 numbers are public for available cards so clients can see them before buying.
+      cells: rec.status === 'available' ? generateCard(db.settings.roomCode, n).cells : null
     });
   }
   return out;
@@ -1332,7 +1334,7 @@ async function handleApi(req, res, urlObj) {
       const name = sanitizeText(body.name, 30);
       const phone = sanitizePhone(body.phone);
       const pin = String(body.pin || '').trim();
-      const avatar = AVATARS.includes(body.avatar) ? body.avatar : '🎅';
+      const avatar = AVATARS.includes(body.avatar) ? body.avatar : '😀';
 
       if (name.length < 2) return sendJson(res, 400, { error: 'Escribe tu nombre completo (mínimo 2 letras).' });
       if (phone.length < 7) return sendJson(res, 400, { error: 'Ingresa un número de teléfono válido (mínimo 7 dígitos).' });
@@ -1445,7 +1447,7 @@ async function handleApi(req, res, urlObj) {
         u.name = sanitizeText(body.name, 30);
       }
       if (AVATARS.includes(body.avatar)) u.avatar = body.avatar;
-      if (['dot', 'star', 'tree', 'gift'].includes(body.tokenStyle)) u.tokenStyle = body.tokenStyle;
+      if (['dot', 'star', 'check', 'diamond'].includes(body.tokenStyle)) u.tokenStyle = body.tokenStyle;
       u.lastSeenAt = Date.now();
       saveDb();
       broadcastPresence();
@@ -2522,7 +2524,7 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, HOST, () => {
   console.log('=======================================================');
-  console.log(`🎄 ${db.settings.appTitle} — Servidor en línea`);
+  console.log(`${db.settings.appTitle} — Servidor en línea`);
   console.log(`🌐 Escuchando en: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
   console.log(`💾 Datos persistentes en: ${DB_PATH}`);
   if (db.security.isDefaultPin) {

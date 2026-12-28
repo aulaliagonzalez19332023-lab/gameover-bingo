@@ -2,7 +2,7 @@
   'use strict';
 
   /* ============================================================
-     CONSTANTS & FESTIVE DATA
+     CONSTANTS & GAME DATA
      ============================================================ */
   const LETTERS = ['B', 'I', 'N', 'G', 'O'];
   const LETTER_COLORS = {
@@ -16,8 +16,8 @@
   const TOKEN_STYLES = {
     dot: { html: '<div class="token-dot"></div>' },
     star: { html: '<div class="token-emoji">⭐</div>' },
-    tree: { html: '<div class="token-emoji">🎄</div>' },
-    gift: { html: '<div class="token-emoji">🎁</div>' }
+    check: { html: '<div class="token-emoji">✔️</div>' },
+    diamond: { html: '<div class="token-emoji">🔷</div>' }
   };
 
   const PATTERN_MASKS = {
@@ -41,37 +41,37 @@
   const CALLOUT_PHRASES = {
     1: '¡El primero de la noche!',
     2: '¡Los dos patitos!',
-    3: '¡Los tres Reyes Magos!',
-    4: '¡Cuatro patas tiene el reno!',
-    5: '¡La estrella de cinco puntas!',
-    7: '¡Las siete campanadas!',
-    8: '¡El muñeco de nieve!',
+    3: '¡Tres en línea!',
+    4: '¡Cuatro esquinas!',
+    5: '¡Cinco de la suerte!',
+    7: '¡Siete tiene el dado!',
+    8: '¡Ocho en el cartón!',
     10: '¡La mesa puesta!',
-    12: '¡Las doce uvas de fin de año!',
-    13: '¡La buena suerte navideña!',
+    12: '¡La docena!',
+    13: '¡La suerte te acompaña!',
     15: '¡La niña bonita!',
-    18: '¡Ya pide aguinaldo!',
-    20: '¡Brindis en familia!',
-    22: '¡Los dos trineos!',
-    24: '¡Feliz Nochebuena!',
-    25: '¡Feliz Navidad a todos!',
-    28: '¡Día de los Inocentes!',
-    31: '¡Último día del año!',
-    33: '¡A bailar gaitas y villancicos!',
+    18: '¡Ya casi es mayor de edad!',
+    20: '¡Veinte al tablero!',
+    22: '¡Dos veces once!',
+    24: '¡Veinticuatro en juego!',
+    25: '¡Veinticinco en el cartón!',
+    28: '¡Cuenta regresiva!',
+    31: '¡A mitad del bombo!',
+    33: '¡Sigue la fiesta del bingo!',
     44: '¡Las cuatro esquinas llenas!',
-    50: '¡Medio camino de la fiesta!',
-    55: '¡Par de cascabeles!',
-    60: '¡Cuenta regresiva!',
+    50: '¡Medio camino del bombo!',
+    55: '¡Par de cincos!',
+    60: '¡Casi al final!',
     66: '¡Doble sonrisa!',
     69: '¡Voltea el cartón!',
     74: '¡A un paso del último!',
-    75: '¡El último regalo del saco!'
+    75: '¡El último número del bombo!'
   };
 
   const VOICE_STYLES = {
     warm: { rate: 0.94, pitch: 1.08 },
     classic: { rate: 0.98, pitch: 1.0 },
-    festive: { rate: 1.05, pitch: 1.14 },
+    lively: { rate: 1.05, pitch: 1.14 },
     calm: { rate: 0.84, pitch: 1.02 },
     deep: { rate: 0.92, pitch: 0.86 }
   };
@@ -122,7 +122,7 @@
     sessionStorage.setItem(CLIENT_ID_KEY, clientId);
   }
 
-  let prefs = { soundOn: true, voiceOn: true, snowOn: true, voiceName: '', voiceStyle: 'warm' };
+  let prefs = { soundOn: true, voiceOn: true, voiceName: '', voiceStyle: 'warm' };
   try {
     prefs = { ...prefs, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
   } catch { /* ignore */ }
@@ -138,7 +138,7 @@
   let shopSearch = '';
   let shopSelected = new Set();
   let adminSelected = new Set();
-  let regAvatar = '🎅';
+  let regAvatar = '😀';
   let lastOneAwayCards = new Set();
   let lastDrawnCount = 0;
 
@@ -327,7 +327,7 @@
     const sel = $('admin-voice-select');
     if (!sel) return;
     const list = getSpanishVoices();
-    sel.innerHTML = '<option value="">✨ Automática (mejor voz)</option>';
+    sel.innerHTML = '<option value="">Automática (mejor voz)</option>';
     list.forEach((v) => {
       const o = document.createElement('option');
       o.value = v.name;
@@ -356,51 +356,16 @@
   }
 
   /* ============================================================
-     SNOW, CONFETTI & FAIRY LIGHTS
+     CONFETTI
      ============================================================ */
-  const snowCanvas = $('snow-canvas');
-  const snowCtx = snowCanvas.getContext('2d');
   const confCanvas = $('confetti-canvas');
   const confCtx = confCanvas.getContext('2d');
-  let flakes = [];
   let confetti = [];
   let confRunning = false;
 
   function resizeEffects() {
-    snowCanvas.width = window.innerWidth;
-    snowCanvas.height = window.innerHeight;
     confCanvas.width = window.innerWidth;
     confCanvas.height = window.innerHeight;
-    if (!flakes.length) {
-      flakes = Array.from({ length: Math.min(55, Math.floor(window.innerWidth / 24)) }, () => ({
-        x: Math.random() * snowCanvas.width,
-        y: Math.random() * snowCanvas.height,
-        r: 1.2 + Math.random() * 2.4,
-        vy: 0.35 + Math.random() * 0.75,
-        vx: -0.25 + Math.random() * 0.5,
-        a: 0.25 + Math.random() * 0.42
-      }));
-    }
-    const lights = $('fairy-lights');
-    const cls = ['bulb-gold', 'bulb-red', 'bulb-green', 'bulb-cream'];
-    lights.innerHTML = Array.from({ length: Math.max(16, Math.floor(window.innerWidth / 46)) }, (_, i) =>
-      `<span class="fairy-bulb ${cls[i % cls.length]}"></span>`
-    ).join('');
-  }
-  function stepSnow() {
-    snowCtx.clearRect(0, 0, snowCanvas.width, snowCanvas.height);
-    if (prefs.snowOn) {
-      for (const f of flakes) {
-        f.y += f.vy;
-        f.x += f.vx + Math.sin(f.y * 0.015) * 0.2;
-        if (f.y > snowCanvas.height + 6) { f.y = -6; f.x = Math.random() * snowCanvas.width; }
-        snowCtx.beginPath();
-        snowCtx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-        snowCtx.fillStyle = `rgba(255,252,240,${f.a})`;
-        snowCtx.fill();
-      }
-    }
-    requestAnimationFrame(stepSnow);
   }
   function launchConfetti() {
     const colors = ['#f5c542', '#ffe680', '#e03131', '#22b868', '#ffffff'];
@@ -540,13 +505,13 @@
       }
       const winnersHtml = list.map((w) => `
         <div class="lock-winner-chip" style="justify-content:center; width:100%; padding:10px 12px; font-size:0.95rem;">
-          <span style="font-size:1.5rem;">${escapeHtml(w.avatar || '🎉')}</span>
+          <span style="font-size:1.5rem;">${escapeHtml(w.avatar || '🏆')}</span>
           <div style="text-align:left;">
             <div style="font-weight:900; color:var(--gold-light);">${escapeHtml(w.name)}</div>
             <div style="font-size:0.8rem; color:var(--text-soft);">
               Tabla <strong>#${w.cardNumber || '—'}</strong> · ${escapeHtml(PATTERN_LABELS[w.pattern] || w.pattern)} · ${w.drawnCount || 0} bolas
             </div>
-            ${w.prize ? `<div class="status-pill info" style="margin-top:4px; display:inline-block;">🎁 ${escapeHtml(w.prize)}</div>` : ''}
+            ${w.prize ? `<div class="status-pill info" style="margin-top:4px; display:inline-block;">🏆 ${escapeHtml(w.prize)}</div>` : ''}
           </div>
         </div>
       `).join('');
@@ -624,7 +589,6 @@
     $('header-room-code').textContent = appState.settings.roomCode;
     $('header-round-num').textContent = appState.round.number;
     $('btn-sound-toggle').textContent = prefs.soundOn ? '🔊' : '🔇';
-    $('btn-snow-toggle').style.opacity = prefs.snowOn ? '1' : '0.45';
 
     const badge = $('header-user-badge');
     const loginBtn = $('btn-header-login');
@@ -777,7 +741,7 @@
     } else {
       liveBall.classList.add('empty');
       liveBall.style.borderColor = '';
-      liveBall.innerHTML = '<small>🎄</small><span style="font-size:0.78rem;">LISTO</span>';
+      liveBall.innerHTML = '<small>★</small><span style="font-size:0.78rem;">LISTO</span>';
     }
     renderRecentBalls($('player-recent-balls'), drawn);
     renderBoard($('player-master-board'), drawn, false);
@@ -868,8 +832,16 @@
                   ? (c.ownerLabel || 'Vendida')
                   : 'Bloq.';
         const extraCls = isMySold ? 'mine-sold' : (isMyPend ? 'mine-pending' : '');
-        return `<button type="button" class="shop-tile ${c.status} ${extraCls} ${sel ? 'selected' : ''}" data-snum="${c.number}" ${!isAvail ? 'disabled' : ''}>
+        const gridNums = Array.isArray(c.cells) && c.cells.length === 25
+          ? `<span class="tile-grid" aria-label="Números de la tabla ${c.number}">${c.cells.map((v, idx) =>
+              idx === 12
+                ? '<span class="tg-cell free">★</span>'
+                : `<span class="tg-cell">${v}</span>`
+            ).join('')}</span>`
+          : '';
+        return `<button type="button" class="shop-tile ${c.status} ${extraCls} ${sel ? 'selected' : ''}" data-snum="${c.number}" ${!isAvail ? 'disabled' : ''} title="Tabla #${c.number} — ${escapeHtml(sub)}">
           <span class="tile-num">#${c.number}</span>
+          ${gridNums}
           <span class="tile-sub">${escapeHtml(sub)}</span>
         </button>`;
       }).join('');
@@ -878,8 +850,15 @@
     shopGrid.querySelectorAll('[data-snum]').forEach((btn) => {
       btn.onclick = () => {
         const n = parseInt(btn.getAttribute('data-snum'), 10);
-        if (shopSelected.has(n)) shopSelected.delete(n);
-        else shopSelected.add(n);
+        if (shopSelected.has(n)) {
+          shopSelected.delete(n);
+        } else {
+          const maxAllowed = Math.max(1, Number(settings.maxCardsPerPlayer || 10));
+          if (shopSelected.size >= maxAllowed) {
+            return showToast(`Máximo ${maxAllowed} tablas por jugador.`, true);
+          }
+          shopSelected.add(n);
+        }
         playChipTap();
         renderPlayerAll();
       };
@@ -924,7 +903,7 @@
           if (!lastOneAwayCards.has(oneKey)) {
             lastOneAwayCards.add(oneKey);
             playOneAway();
-            showToast(`🔔 ¡Tabla #${card.number}: TE FALTA 1!`);
+            showToast(`⚡ ¡Tabla #${card.number}: TE FALTA 1!`);
           }
         } else {
           lastOneAwayCards.delete(oneKey);
@@ -1031,7 +1010,7 @@
           const oid = b.getAttribute('data-wa-ord');
           const o = orders.find((x) => x.id === oid);
           if (!o) return;
-          const msg = `🎄 *Comprobante de Pago — ${appState.settings.appTitle}*\nJugador: *${o.buyerName}*\nTablas: *${o.cardNumbers.map((n) => `#${n}`).join(', ')}*\nMonto: *${money(o.totalAmount, o.currency)}*\nMétodo: *${o.paymentMethod}*\nReferencia: *${o.paymentRef}*\nPartida: *${appState.settings.roomCode}*`;
+          const msg = `🎟️ *Comprobante de Pago — ${appState.settings.appTitle}*\nJugador: *${o.buyerName}*\nTablas: *${o.cardNumbers.map((n) => `#${n}`).join(', ')}*\nMonto: *${money(o.totalAmount, o.currency)}*\nMétodo: *${o.paymentMethod}*\nReferencia: *${o.paymentRef}*\nPartida: *${appState.settings.roomCode}*`;
           openWhatsApp(msg, adminWa);
         };
       });
@@ -1058,7 +1037,7 @@
               Ronda #${w.roundNumber} · Tabla #${w.cardNumber || '—'} · ${escapeHtml(w.patternLabel || w.pattern)} · ${w.drawnCount} bolas
             </div>
           </div>
-          ${w.prize ? `<span class="status-pill info">🎁 ${escapeHtml(w.prize)}</span>` : ''}
+          ${w.prize ? `<span class="status-pill info">🏆 ${escapeHtml(w.prize)}</span>` : ''}
         </div>`).join('')
       : '<p style="color:var(--text-muted); margin:0;">Todavía no hay ganadores registrados.</p>';
   }
@@ -1224,7 +1203,7 @@
     } else {
       ballEl.className = 'current-ball empty';
       ballEl.style.borderColor = '';
-      $('admin-ball-letter').textContent = '🎄';
+      $('admin-ball-letter').textContent = '★';
       $('admin-ball-letter').style.color = 'var(--gold-light)';
       $('admin-ball-num').textContent = 'LISTO';
       $('admin-ball-num').style.fontSize = '1.15rem';
@@ -1426,7 +1405,7 @@
         <div class="lock-winners-list" style="justify-content:center; margin-bottom:12px;">${listHtml}</div>
         <div class="field">
           <label class="pill-label">${isTie ? 'Premio / nota de empate (opcional)' : 'Premio (opcional)'}</label>
-          <input id="mod-win-prize" type="text" placeholder="${isTie ? 'Ej: Premio dividido / $10 c/u' : 'Ej: $20 / Canasta navideña'}" />
+          <input id="mod-win-prize" type="text" placeholder="${isTie ? 'Ej: Premio dividido / $10 c/u' : 'Ej: $20 / Canasta familiar'}" />
         </div>`,
       actions: [
         { label: 'Cancelar' },
@@ -1509,7 +1488,7 @@
         const cid = b.getAttribute('data-confirm-claim');
         openModal({
           title: '🏆 Confirmar Ganador Oficial',
-          bodyHtml: '<div class="field"><label class="pill-label">Premio (opcional)</label><input id="mod-win-prize" type="text" placeholder="Ej: $20 / Canasta navideña" /></div>',
+          bodyHtml: '<div class="field"><label class="pill-label">Premio (opcional)</label><input id="mod-win-prize" type="text" placeholder="Ej: $20 / Canasta familiar" /></div>',
           actions: [
             { label: 'Cancelar' },
             {
@@ -1599,12 +1578,12 @@
       sheet.innerHTML = res.cards.map((c) => `
         <div class="p-card">
           <div class="p-card-head">
-            <span class="p-card-title">🎄 ${escapeHtml(appState.settings.appTitle)}</span>
+            <span class="p-card-title">🎟️ ${escapeHtml(appState.settings.appTitle)}</span>
             <span class="p-card-num">TABLA #${c.number}</span>
           </div>
           <div class="p-grid">
             ${LETTERS.map((lt) => `<div class="p-letter" style="background:${LETTER_COLORS[lt]};">${lt}</div>`).join('')}
-            ${c.cells.map((v, idx) => idx === 12 ? '<div class="p-cell p-free">⭐<br>LIBRE</div>' : `<div class="p-cell">${v}</div>`).join('')}
+            ${c.cells.map((v, idx) => idx === 12 ? '<div class="p-cell p-free">★<br>LIBRE</div>' : `<div class="p-cell">${v}</div>`).join('')}
           </div>
           <div class="p-foot">
             <span>Partida: <strong>${escapeHtml(c.roomCode)}</strong></span>
@@ -1640,7 +1619,7 @@
   }
 
   function buildRegAvatars() {
-    const avatars = ['🎅', '🤶', '🎄', '⛄', '🦌', '🎁', '⭐', '🔔', '🍪', '🧸', '👑', '🎉'];
+    const avatars = ['😀', '😎', '🤠', '🐱', '🐶', '🦊', '⭐', '🌟', '🎈', '🎵', '👑', '🎉'];
     const strip = $('reg-avatar-strip');
     strip.innerHTML = avatars.map((a) =>
       `<button type="button" class="avatar-btn ${regAvatar === a ? 'active' : ''}" data-rav="${a}">${a}</button>`
@@ -1657,7 +1636,7 @@
     const s = appState.settings;
     const shareUrl = window.location.origin;
     const priceTxt = Number(s.cardPrice || 0) === 0 ? 'GRATIS' : money(s.cardPrice, s.currency);
-    return `🎄 ¡Juega *${s.appTitle}* en línea!\n\n` +
+    return `🎟️ ¡Juega *${s.appTitle}* en línea!\n\n` +
       `🔗 Entra aquí: ${shareUrl}\n` +
       `🏷️ Partida: *${s.roomCode}* (Ronda #${appState.round.number})\n` +
       `💲 Precio por tabla: *${priceTxt}*\n` +
@@ -1847,7 +1826,7 @@
               switchPlayerTab('orders');
               if (adminWa && res.order) {
                 const o = res.order;
-                const msg = `🎄 *Comprobante de Pago — ${appState.settings.appTitle}*\nJugador: *${o.buyerName}*\nTablas: *${o.cardNumbers.map((n) => `#${n}`).join(', ')}*\nMonto: *${isFree ? 'GRATIS' : money(o.totalAmount, o.currency)}*\nMétodo: *${o.paymentMethod}*\nReferencia: *${o.paymentRef}*\nPartida: *${appState.settings.roomCode}*`;
+                const msg = `🎟️ *Comprobante de Pago — ${appState.settings.appTitle}*\nJugador: *${o.buyerName}*\nTablas: *${o.cardNumbers.map((n) => `#${n}`).join(', ')}*\nMonto: *${isFree ? 'GRATIS' : money(o.totalAmount, o.currency)}*\nMétodo: *${o.paymentMethod}*\nReferencia: *${o.paymentRef}*\nPartida: *${appState.settings.roomCode}*`;
                 openModal({
                   title: '✅ ¡Solicitud Registrada!',
                   bodyHtml: `<p style="text-align:center; color:var(--text-soft); margin:0;">Tus tablas <strong>${o.cardNumbers.map((n) => `#${n}`).join(', ')}</strong> ya quedaron reservadas solo para ti.<br><br>¿Quieres avisarle al administrador por WhatsApp para que apruebe rápido?</p>`,
@@ -1952,11 +1931,6 @@
     savePrefs();
     renderHeader();
     showToast(prefs.soundOn ? '🔊 Sonido activado' : '🔇 Sonido silenciado');
-  };
-  $('btn-snow-toggle').onclick = () => {
-    prefs.snowOn = !prefs.snowOn;
-    savePrefs();
-    renderHeader();
   };
 
   $('btn-logout').onclick = async () => {
@@ -2118,11 +2092,11 @@
   };
   $('admin-voice-style').onchange = (e) => {
     prefs.voiceStyle = e.target.value; savePrefs();
-    speak('¡Que empiece la suerte navideña!', true);
+    speak('¡Que empiece la suerte!', true);
   };
   $('btn-test-voice').onclick = () => {
     ensureAudio(); playBallPop();
-    speak('¡Prueba de voz! B, veinticuatro. ¡Feliz Navidad!', true);
+    speak('¡Prueba de voz! B, veinticuatro. ¡A jugar!', true);
   };
 
   $('btn-toggle-sales-quick').onclick = async () => {
@@ -2430,7 +2404,6 @@
     window.speechSynthesis.addEventListener?.('voiceschanged', populateVoices);
   }
   resizeEffects();
-  stepSnow();
   buildRegAvatars();
   populateVoices();
   refreshState();
