@@ -380,17 +380,27 @@ function clearLoginFails(key) {
   loginAttempts.delete(key);
 }
 
+function writeFileAtomicDurable(filePath, payload) {
+  const tmp = `${filePath}.tmp`;
+  const fd = fs.openSync(tmp, 'w');
+  try {
+    fs.writeFileSync(fd, payload, 'utf8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmp, filePath);
+}
+
 function persistDb(target = db) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const payload = JSON.stringify(target, null, 2);
-  const tmp = `${DB_PATH}.tmp`;
-  fs.writeFileSync(tmp, payload, 'utf8');
-  fs.renameSync(tmp, DB_PATH);
+  // Escritura atómica y sincronizada a disco: si el proceso se corta a mitad,
+  // queda la versión anterior completa.
+  writeFileAtomicDurable(DB_PATH, payload);
   // Copia de respaldo: si db.json se daña, se restaura al iniciar.
   try {
-    const bakTmp = `${DB_BACKUP_PATH}.tmp`;
-    fs.writeFileSync(bakTmp, payload, 'utf8');
-    fs.renameSync(bakTmp, DB_BACKUP_PATH);
+    writeFileAtomicDurable(DB_BACKUP_PATH, payload);
   } catch (err) {
     console.error('No se pudo escribir el respaldo de la base de datos:', err.message);
   }
@@ -1219,8 +1229,13 @@ function startAutoDraw() {
   if (db.round.locked || db.round.drawn.length >= 75) return;
   const ms = Math.max(3, Math.min(15, parseInt(db.settings.autoSpeed, 10) || 6)) * 1000;
   autoDrawInterval = setInterval(() => {
-    const result = drawNextBall();
-    if (result.done) stopAutoDraw();
+    try {
+      const result = drawNextBall();
+      if (result.done) stopAutoDraw();
+    } catch (err) {
+      console.error('Error en el sorteo automático:', err);
+      stopAutoDraw(false);
+    }
   }, ms);
   pushFreshState('state', { reason: 'auto_started' });
 }

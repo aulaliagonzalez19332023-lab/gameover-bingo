@@ -54,15 +54,15 @@ Para que tus amigos entren desde cualquier teléfono o ciudad **sin instalar nad
 6. Render te dará un enlace tipo `https://tu-bingo.onrender.com`.
    - Abre ese enlace, pulsa **👑 Admin**, entra con tu `ADMIN_PIN` y pulsa **«🔗 Compartir enlace»** para pasárselo a tus jugadores por WhatsApp.
 
-> **Nota sobre datos persistentes:** En el plan gratuito de Render el disco se reinicia cuando el servicio se duerme o actualiza. Si vas a manejar dinero real con frecuencia, usa un **disco persistente** en Render (plan Starter, montado en `/app/data` como indica `render.yaml`) o **Railway** con un Volume montado en `/app/data`.
+> **Nota sobre datos persistentes:** En el plan gratuito de Render el disco se reinicia cuando el servicio se duerme o actualiza. Si vas a manejar dinero real con frecuencia, usa un **disco persistente** en Render (plan Starter o superior, montado en `/var/data` con `DATA_DIR=/var/data`) o **Railway** con un Volume montado en `/var/data`.
 
 ### Opción B — Railway
 1. Sube esta carpeta a GitHub.
 2. En [Railway.app](https://railway.app) → **New Project** → **Deploy from GitHub repo**.
 3. En **Variables** agrega:
    - `ADMIN_PIN` = tu PIN privado
-   - `DATA_DIR` = `/app/data`
-4. (Recomendado) Agrega un **Volume** con ruta de montaje `/app/data` para que nunca se borren tus ventas ni usuarios.
+   - `DATA_DIR` = `/var/data`
+4. (Recomendado) Agrega un **Volume** con ruta de montaje `/var/data` para que nunca se borren tus ventas ni usuarios.
 5. En **Settings → Networking** pulsa **Generate Domain** para obtener tu enlace público `https://...up.railway.app`.
 
 ### Opción C — Docker / VPS propio
@@ -70,7 +70,7 @@ Para que tus amigos entren desde cualquier teléfono o ciudad **sin instalar nad
 docker build -t gameover-bingo .
 docker run -d -p 3000:3000 \
   -e ADMIN_PIN=8542 \
-  -v $(pwd)/bingo-data:/app/data \
+  -v $(pwd)/bingo-data:/var/data \
   gameover-bingo
 ```
 

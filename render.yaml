@@ -12,15 +12,17 @@ services:
       - key: ADMIN_PIN
         sync: false
       - key: DATA_DIR
-        value: /app/data
+        value: /var/data
     # NOTA SOBRE PERSISTENCIA:
     # Con el plan free, Render borra el disco cuando el servicio se duerme o reinicia.
     # Por eso el precio, el premio, las ventas y los usuarios vuelven a sus valores por defecto.
     # Para conservarlos hacen falta una de estas dos cosas:
     #   1) Un disco persistente de pago (requiere cambiar a plan Starter o superior), o
     #   2) Un almacén externo (por ejemplo, una base de datos o un Volume en Railway).
-    # Para activar el disco persistente en Render, cambia el plan a Starter y descomenta:
+    # Para activar el disco persistente en Render: cambia el plan a Starter o superior y
+    # descomenta el bloque siguiente. El Mount Path del disco debe coincidir con DATA_DIR
+    # (/var/data) y no puede cambiarse después sin perder los datos del disco anterior.
     # disk:
     #   name: bingo-data
-    #   mountPath: /app/data
+    #   mountPath: /var/data
     #   sizeGB: 1
