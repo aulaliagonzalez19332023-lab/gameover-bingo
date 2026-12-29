@@ -321,6 +321,11 @@
   let speechRunId = 0;
   let speechWaiters = [];
   let voiceStatusText = '';
+  let speechUnlocked = false;
+  let speechUnlockPending = false;
+  let lastSpeechUnlockAt = 0;
+  let lastSpeechFallbackAt = 0;
+  let lastSpeechNoticeAt = 0;
 
   function setVoiceStatus(msg, isError = false) {
     voiceStatusText = msg || '';
@@ -331,9 +336,15 @@
     }
   }
 
-  function getSpanishVoices() {
+  function getAllVoices() {
     if (!speechSupported()) return [];
-    const all = window.speechSynthesis.getVoices() || [];
+    try { return window.speechSynthesis.getVoices() || []; } catch { return []; }
+  }
+  function getSavedVoiceName() {
+    return prefs.voiceName || appState?.settings?.voiceName || '';
+  }
+  function getSpanishVoices() {
+    const all = getAllVoices();
     return all
       .filter((v) => /^es/i.test(v.lang || '') || /spanish|español/i.test(v.name || ''))
       .sort((a, b) => {
@@ -343,11 +354,26 @@
   }
   function pickSpanishVoice(voices) {
     const list = voices || getSpanishVoices();
-    return list.find((v) => v.name === prefs.voiceName) || list[0] || null;
+    const saved = getSavedVoiceName();
+    return list.find((v) => v.name === saved) || list[0] || null;
+  }
+  // Usa la voz guardada si existe en este dispositivo; si no, la primera en español;
+  // si no hay voces en español, la voz por defecto del dispositivo.
+  function pickPreferredVoice(voices) {
+    const all = Array.isArray(voices) ? voices : getAllVoices();
+    const saved = getSavedVoiceName();
+    if (saved) {
+      const savedVoice = all.find((v) => v.name === saved);
+      if (savedVoice) return savedVoice;
+    }
+    const spanish = getSpanishVoices();
+    if (spanish.length) return spanish[0];
+    return all.find((v) => v.default) || all[0] || null;
   }
   function populateVoices() {
     const sel = $('admin-voice-select');
     const list = getSpanishVoices();
+    const all = getAllVoices();
     if (sel) {
       sel.innerHTML = '<option value="">Automática (mejor voz)</option>';
       list.forEach((v) => {
@@ -356,12 +382,15 @@
         o.textContent = `${v.name} (${v.lang})`;
         sel.appendChild(o);
       });
-      if (list.some((v) => v.name === prefs.voiceName)) sel.value = prefs.voiceName;
+      const saved = getSavedVoiceName();
+      if (list.some((v) => v.name === saved)) sel.value = saved;
     }
     if (list.length) {
       setVoiceStatus(`Voz en español lista: ${list[0].name}`);
-    } else if (speechSupported() && (window.speechSynthesis.getVoices() || []).length) {
-      setVoiceStatus('Sin voces en español. Se usará sonido de aviso.', true);
+    } else if (all.length) {
+      setVoiceStatus('Sin voces en español. Se usará la voz por defecto del dispositivo.', true);
+    } else if (speechSupported()) {
+      setVoiceStatus('Buscando voces del dispositivo…');
     }
     const waiters = speechWaiters.splice(0);
     waiters.forEach((fn) => { try { fn(); } catch { /* ignore */ } });
@@ -369,6 +398,7 @@
   function bindSpeechVoices() {
     if (!speechSupported()) {
       setVoiceStatus('Este navegador no tiene voz. Se usará sonido de aviso.', true);
+      console.warn('[TTS] speechSynthesis no está disponible en este navegador.');
       return;
     }
     const synth = window.speechSynthesis;
@@ -384,10 +414,11 @@
     setTimeout(populateVoices, 300);
     setTimeout(() => {
       populateVoices();
-      if (speechSupported() && !(window.speechSynthesis.getVoices() || []).length) {
+      if (!getAllVoices().length) {
+        console.warn('[TTS] No se encontraron voces TTS en este dispositivo. Se usará sonido de aviso.');
         setVoiceStatus('No se encontraron voces en este dispositivo. Se usará sonido de aviso.', true);
       }
-    }, 1200);
+    }, 1500);
   }
 
   function makeUtterance(text, voice) {
@@ -400,42 +431,127 @@
     return u;
   }
 
+  const handleUtteranceError = (ev) => {
+    const code = ev?.error || 'unknown';
+    if (code === 'interrupted' || code === 'canceled') return;
+    console.warn('[TTS] Error de voz:', code, ev?.error);
+    if (code === 'not-allowed') {
+      speechUnlocked = false;
+      speechFallback('El navegador bloqueó la voz. Toca la pantalla o el botón 🔊 para activarla.');
+    } else if (code === 'voice-unavailable' || code === 'language-unavailable') {
+      speechFallback('La voz del dispositivo no está disponible.');
+    } else if (code === 'synthesis-unavailable' || code === 'synthesis-failed') {
+      speechFallback('La voz TTS no está disponible en este dispositivo.');
+    } else {
+      speechFallback('La voz falló en este navegador.');
+    }
+  };
+
+  function notifySpeechIssue(msg) {
+    console.warn('[TTS]', msg);
+    setVoiceStatus(msg, true);
+    const now = Date.now();
+    if (now - lastSpeechNoticeAt < 12000) return;
+    lastSpeechNoticeAt = now;
+    showToast(`🔇 ${msg}`, true);
+  }
+
   // Debe llamarse dentro de un clic/tap real para desbloquear el motor de voz en móviles.
-  // Ejecuta un silencio corto y, si se pide, una frase de prueba en el mismo gesto.
+  // Ejecuta un utterance corto y, si se pide, una frase de prueba en el mismo gesto.
   function unlockSpeech(testPhrase = '') {
     if (!speechSupported()) return false;
     const synth = window.speechSynthesis;
     try {
-      synth.cancel();
-      const voice = pickSpanishVoice();
-      const silent = new SpeechSynthesisUtterance(' ');
-      silent.volume = 0;
+      const voice = pickPreferredVoice();
+      // Texto real y volumen muy bajo: algunos móviles ignoran utterances vacíos o con volumen 0.
+      const silent = new SpeechSynthesisUtterance('a');
+      silent.volume = 0.01;
       silent.rate = 1;
       if (voice) { silent.voice = voice; silent.lang = voice.lang || 'es-MX'; }
       else silent.lang = 'es-MX';
+      let started = false;
+      const unlockTimer = setTimeout(() => {
+        if (started) return;
+        speechUnlockPending = false;
+        // Algunos WebViews aceptan el utterance pero no emiten onstart.
+        if (synth.speaking || synth.pending) {
+          speechUnlocked = true;
+          setVoiceStatus(voice ? `Voz activa: ${voice.name}` : 'Voz del dispositivo activa.');
+          return;
+        }
+        speechUnlocked = false;
+        if (!testPhrase) {
+          notifySpeechIssue('La voz aún no está activa. Toca de nuevo la pantalla o el botón 🔊.');
+        } else {
+          console.warn('[TTS] La voz de prueba no inició en este dispositivo.');
+        }
+      }, 1500);
+      const markUnlocked = () => {
+        started = true;
+        clearTimeout(unlockTimer);
+        speechUnlocked = true;
+        speechUnlockPending = false;
+        setVoiceStatus(voice ? `Voz activa: ${voice.name}` : 'Voz del dispositivo activa.');
+      };
+      silent.onstart = markUnlocked;
+      silent.onend = markUnlocked;
+      silent.onerror = (ev) => {
+        const code = ev?.error || '';
+        if (code === 'interrupted' || code === 'canceled') return;
+        clearTimeout(unlockTimer);
+        speechUnlockPending = false;
+        speechUnlocked = false;
+        console.warn('[TTS] No se pudo desbloquear la voz:', code || 'unknown');
+        if (code === 'not-allowed' && !testPhrase) {
+          notifySpeechIssue('El navegador bloqueó la voz. Toca de nuevo la pantalla o el botón 🔊.');
+        }
+      };
+      lastSpeechUnlockAt = Date.now();
+      speechUnlockPending = true;
+      if (synth.paused) synth.resume();
       synth.speak(silent);
       if (testPhrase) {
         const u = makeUtterance(testPhrase, voice);
-        u.onerror = (ev) => {
-          if (ev?.error === 'interrupted' || ev?.error === 'canceled') return;
-          speechFallback('La voz falló en este navegador.');
-        };
+        u.onstart = markUnlocked;
+        u.onerror = handleUtteranceError;
         synth.speak(u);
       }
       if (synth.paused) synth.resume();
-      if (voice) setVoiceStatus(`Voz activa: ${voice.name}`);
+      setVoiceStatus(voice ? `Activando voz: ${voice.name}…` : 'Activando la voz del dispositivo…');
       return true;
-    } catch { return false; }
+    } catch (e) {
+      speechUnlockPending = false;
+      console.warn('[TTS] Error al desbloquear la voz:', e);
+      return false;
+    }
+  }
+
+  function bindSpeechUnlockOnGesture() {
+    if (!speechSupported()) return;
+    const onGesture = () => {
+      if (!prefs.soundOn || speechUnlocked) return;
+      // touchend y click llegan casi juntos en móvil: evitar encolar dos desbloqueos.
+      if (Date.now() - lastSpeechUnlockAt < 900) return;
+      unlockSpeech('');
+    };
+    ['touchend', 'click'].forEach((evt) => {
+      document.addEventListener(evt, onGesture, { passive: true, capture: true });
+    });
   }
 
   function speechFallback(reason) {
+    console.warn('[TTS]', reason);
     setVoiceStatus(`${reason} Se usará sonido de aviso.`, true);
+    const now = Date.now();
+    if (now - lastSpeechFallbackAt < 10000) return;
+    lastSpeechFallbackAt = now;
     playAlert();
+    showToast(`🔇 ${reason}`, true);
   }
 
-  function waitForSpanishVoice(cb, timeoutMs = 900) {
+  function waitForVoices(cb, timeoutMs = 1400) {
     if (!speechSupported()) { cb([]); return; }
-    const immediate = getSpanishVoices();
+    const immediate = getAllVoices();
     if (immediate.length) { cb(immediate); return; }
     let done = false;
     const finish = () => {
@@ -443,42 +559,39 @@
       done = true;
       const i = speechWaiters.indexOf(finish);
       if (i >= 0) speechWaiters.splice(i, 1);
-      cb(getSpanishVoices());
+      cb(getAllVoices());
     };
     speechWaiters.push(finish);
     setTimeout(finish, timeoutMs);
   }
 
-  function speak(text, force = false) {
+  function speak(text, force = false, delayMs = 160) {
     if (!force && (!prefs.soundOn || !prefs.voiceOn)) return;
     if (!speechSupported()) { speechFallback('Este navegador no tiene voz.'); return; }
     const synth = window.speechSynthesis;
     const runId = ++speechRunId;
-    try { synth.cancel(); } catch { /* ignore */ }
+    // No se llama a cancel() aquí: en Android/iOS corta la cola y silencia la voz.
     setTimeout(() => {
       if (runId !== speechRunId) return;
-      waitForSpanishVoice((voices) => {
+      waitForVoices((voices) => {
         if (runId !== speechRunId) return;
-        if (!voices.length) {
-          speechFallback('No hay voces en español disponibles.');
-          return;
-        }
-        const chosen = pickSpanishVoice(voices);
+        const chosen = pickPreferredVoice(voices);
+        if (!chosen) console.warn('[TTS] Sin voces disponibles; se intenta la voz por defecto del dispositivo.');
         try {
           const u = makeUtterance(text, chosen);
-          u.onerror = (ev) => {
-            if (ev?.error === 'interrupted' || ev?.error === 'canceled') return;
-            speechFallback('La voz falló en este navegador.');
-          };
-          // En Android la síntesis a veces queda colgada o en pausa.
+          u.onerror = handleUtteranceError;
           if (synth.paused) synth.resume();
           synth.speak(u);
-          setVoiceStatus(`Voz activa: ${chosen.name}`);
-        } catch {
+          // Android/iOS a veces quedan en pausa justo después de encolar.
+          setTimeout(() => { try { if (synth.paused) synth.resume(); } catch { /* ignore */ } }, 120);
+          speechUnlocked = true;
+          setVoiceStatus(chosen ? `Voz activa: ${chosen.name}` : 'Usando la voz por defecto del dispositivo.');
+        } catch (e) {
+          console.warn('[TTS] Error en speak:', e);
           speechFallback('La voz falló en este navegador.');
         }
       });
-    }, 80);
+    }, delayMs);
   }
 
   /* ============================================================
@@ -575,7 +688,7 @@
         playBallPop();
         if (appState?.role === 'admin' && payload.lockReason !== 'winner_announced') {
           const phrase = appState.settings?.rhymesOn ? (CALLOUT_PHRASES[payload.ball] || '') : '';
-          speak(phrase ? `¡${payload.letter}, ${payload.ball}! ${phrase}` : `¡${payload.letter}, ${payload.ball}!`);
+          speak(phrase ? `¡${payload.letter}, ${payload.ball}! ${phrase}` : `¡${payload.letter}, ${payload.ball}!`, false, 180);
         }
       }
     });
@@ -2700,6 +2813,7 @@
      ============================================================ */
   window.addEventListener('resize', resizeEffects);
   bindSpeechVoices();
+  bindSpeechUnlockOnGesture();
   resizeEffects();
   buildRegAvatars();
   refreshState();
