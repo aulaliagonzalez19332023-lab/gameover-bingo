@@ -133,10 +133,20 @@ function mulberry32(a) {
   };
 }
 
-function generateCard(roomCode, cardNumber) {
-  const safeRoom = sanitizeRoom(roomCode);
-  const safeNum = Math.max(1, Math.min(MAX_TOTAL_CARDS, parseInt(cardNumber, 10) || 1));
-  const seedFn = xmur3(`${safeRoom}::CARTON::${safeNum}`);
+const cardSignatureCache = new Map(); // roomCode -> { cards, signatures, maxBuilt }
+
+function getCardSignature(cells) {
+  return (Array.isArray(cells) ? cells : [])
+    .map((v) => (v === null || v === undefined ? 'FREE' : v))
+    .join(',');
+}
+
+function buildBaseCardCells(safeRoom, safeNum, attempt = 0) {
+  const seedKey =
+    attempt === 0
+      ? `${safeRoom}::CARTON::${safeNum}`
+      : `${safeRoom}::CARTON::${safeNum}::UNIQUE::${attempt}`;
+  const seedFn = xmur3(seedKey);
   const rand = mulberry32(seedFn());
 
   const cols = [];
@@ -157,7 +167,43 @@ function generateCard(roomCode, cardNumber) {
       cells[idx] = idx === 12 ? null : cols[c][r];
     }
   }
-  return { roomCode: safeRoom, cardNumber: safeNum, cells };
+  return cells;
+}
+
+function generateCard(roomCode, cardNumber) {
+  const safeRoom = sanitizeRoom(roomCode);
+  const safeNum = Math.max(1, Math.min(MAX_TOTAL_CARDS, parseInt(cardNumber, 10) || 1));
+  let cache = cardSignatureCache.get(safeRoom);
+  if (!cache) {
+    cache = { cards: new Map(), signatures: new Map(), maxBuilt: 0 };
+    cardSignatureCache.set(safeRoom, cache);
+  }
+
+  // Build cards in ascending order so the result never depends on call order.
+  // Base cards stay identical to the original generator; a collision is re-seeded.
+  if (!cache.cards.has(safeNum)) {
+    for (let n = cache.maxBuilt + 1; n <= safeNum; n++) {
+      let cells = null;
+      let signature = '';
+      for (let attempt = 0; attempt < 1000; attempt++) {
+        const candidate = buildBaseCardCells(safeRoom, n, attempt);
+        const sig = getCardSignature(candidate);
+        if (!cache.signatures.has(sig)) {
+          cells = candidate;
+          signature = sig;
+          break;
+        }
+      }
+      if (!cells) {
+        throw new Error(`No se pudo generar una tabla única para la partida ${safeRoom} (#${n}).`);
+      }
+      cache.cards.set(n, cells);
+      cache.signatures.set(signature, n);
+    }
+    cache.maxBuilt = Math.max(cache.maxBuilt, safeNum);
+  }
+
+  return { roomCode: safeRoom, cardNumber: safeNum, cells: cache.cards.get(safeNum) };
 }
 
 function getCardVerifyCode(roomCode, cardNumber) {
@@ -989,6 +1035,20 @@ function getRoundLockError() {
   return 'Ya salieron las 75 bolas. Inicia una Nueva Ronda para continuar.';
 }
 
+function hasRegisteredWinner(roundNumber = db.round.number, roomCode = db.settings.roomCode) {
+  return db.winners.some((w) => w.roundNumber === roundNumber && w.roomCode === roomCode);
+}
+
+function getRoundWinnerError(roundNumber = db.round.number, roomCode = db.settings.roomCode) {
+  if (hasRegisteredWinner(roundNumber, roomCode)) {
+    return 'Esta ronda ya tiene un ganador oficial registrado. No se puede registrar otro ganador ni aceptar más reclamos. Inicia una Nueva Ronda.';
+  }
+  if (roundNumber === db.round.number && db.round.lockReason === 'winner_announced') {
+    return 'Esta ronda ya fue finalizada con ganador oficial. No se puede registrar otro ganador ni aceptar más reclamos. Inicia una Nueva Ronda.';
+  }
+  return null;
+}
+
 function detectWinningSoldCards() {
   if (db.round.drawn.length === 0) return [];
   const drawnSet = new Set(db.round.drawn);
@@ -1026,6 +1086,16 @@ function detectWinningSoldCards() {
 }
 
 function drawNextBall() {
+  if (!db.round.locked && hasRegisteredWinner(db.round.number, db.settings.roomCode)) {
+    // Salvaguarda: una ronda con ganador registrado no puede seguir sorteando.
+    stopAutoDraw(false);
+    db.round.locked = true;
+    db.round.status = 'finished';
+    db.round.lockReason = 'winner_announced';
+    db.round.updatedAt = Date.now();
+    saveDb();
+    pushFreshState('state', { reason: 'winner_already_registered' });
+  }
   if (db.round.locked) {
     stopAutoDraw();
     return { done: true, locked: true, lockReason: db.round.lockReason, ball: null };
@@ -1789,6 +1859,11 @@ async function handleApi(req, res, urlObj) {
         });
       }
 
+      const roundWinnerError = getRoundWinnerError(db.round.number, db.settings.roomCode);
+      if (roundWinnerError) {
+        return sendJson(res, 409, { error: roundWinnerError });
+      }
+
       const dup = db.claims.find(
         (c) =>
           c.roundNumber === db.round.number &&
@@ -1797,6 +1872,20 @@ async function handleApi(req, res, urlObj) {
       );
       if (dup) {
         return sendJson(res, 200, { ok: true, alreadySent: true, claim: dup, state: buildStateForSession(auth.sess) });
+      }
+
+      const otherPendingClaim = db.claims.some(
+        (c) =>
+          c.roundNumber === db.round.number &&
+          c.roomCode === db.settings.roomCode &&
+          c.status === 'pending'
+      );
+      if (db.round.locked || otherPendingClaim) {
+        return sendJson(res, 409, {
+          error: otherPendingClaim || db.round.lockReason === 'winner_pending'
+            ? 'Ronda bloqueada: ya hay un reclamo de BINGO pendiente. Espera la verificación del administrador.'
+            : 'La ronda está bloqueada; no se aceptan más reclamos en esta ronda.'
+        });
       }
 
       const u = db.users[auth.sess.userId];
@@ -2045,6 +2134,11 @@ async function handleApi(req, res, urlObj) {
       if (method === 'POST' && pathname === '/api/admin/round/unlock') {
         if (!db.round.locked) {
           return sendJson(res, 200, { ok: true, state: buildStateForSession(auth.sess) });
+        }
+        if (db.round.lockReason === 'winner_announced' || hasRegisteredWinner(db.round.number, db.settings.roomCode)) {
+          return sendJson(res, 409, {
+            error: 'La ronda ya tiene un ganador oficial. No se puede reanudar; inicia una Nueva Ronda.'
+          });
         }
         if (db.round.drawn.length >= 75) {
           return sendJson(res, 400, { error: 'Ya salieron las 75 bolas. Inicia una Nueva Ronda.' });
@@ -2413,11 +2507,17 @@ async function handleApi(req, res, urlObj) {
 
       // Confirm ALL pending Bingo claims at once (tie handler)
       if (method === 'POST' && pathname === '/api/admin/claims/confirm-all') {
-        const pending = db.claims.filter((c) => c.status === 'pending' && c.roundNumber === db.round.number);
+        const body = await readJsonBody(req);
+        const roundWinnerError = getRoundWinnerError(db.round.number, db.settings.roomCode);
+        if (roundWinnerError) {
+          return sendJson(res, 409, { error: roundWinnerError });
+        }
+        const pending = db.claims.filter(
+          (c) => c.status === 'pending' && c.roundNumber === db.round.number && c.roomCode === db.settings.roomCode
+        );
         if (!pending.length) {
           return sendJson(res, 404, { error: 'No hay reclamos pendientes en la ronda actual.' });
         }
-        const body = await readJsonBody(req);
         const prize = sanitizeText(body.prize, 60);
         const now = Date.now();
         stopAutoDraw(false);
@@ -2430,7 +2530,7 @@ async function handleApi(req, res, urlObj) {
             (x) => x.roundNumber === claim.roundNumber && x.roomCode === claim.roomCode && x.cardNumber === claim.cardNumber
           );
           if (dupWin) {
-            createdWinners.push(dupWin);
+            if (!createdWinners.some((w) => w.id === dupWin.id)) createdWinners.push(dupWin);
             continue;
           }
           const winner = {
@@ -2480,11 +2580,16 @@ async function handleApi(req, res, urlObj) {
       const confirmClaimMatch = pathname.match(/^\/api\/admin\/claims\/([^/]+)\/confirm$/);
       if (method === 'POST' && confirmClaimMatch) {
         const claimId = decodeURIComponent(confirmClaimMatch[1]);
+        const body = await readJsonBody(req);
+        // Re-validate AFTER the body read so two concurrent requests cannot both pass.
         const claim = db.claims.find((c) => c.id === claimId);
         if (!claim || claim.status !== 'pending') {
           return sendJson(res, 404, { error: 'Reclamo pendiente no encontrado.' });
         }
-        const body = await readJsonBody(req);
+        const roundWinnerError = getRoundWinnerError(claim.roundNumber, claim.roomCode);
+        if (roundWinnerError) {
+          return sendJson(res, 409, { error: roundWinnerError });
+        }
         const prize = sanitizeText(body.prize, 60);
         const now = Date.now();
         claim.status = 'confirmed';
@@ -2572,6 +2677,10 @@ async function handleApi(req, res, urlObj) {
       // Winners CRUD
       if (method === 'POST' && pathname === '/api/admin/winners') {
         const body = await readJsonBody(req);
+        const roundWinnerError = getRoundWinnerError(db.round.number, db.settings.roomCode);
+        if (roundWinnerError) {
+          return sendJson(res, 409, { error: roundWinnerError });
+        }
         const name = sanitizeText(body.name, 30);
         if (!name) return sendJson(res, 400, { error: 'Escribe el nombre del ganador.' });
         const cardNumber = parseInt(body.cardNumber, 10) || 0;
