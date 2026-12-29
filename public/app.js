@@ -853,6 +853,9 @@
     const drawn = round.drawn || [];
     $('player-drawn-count').textContent = `${drawn.length} / 75`;
     $('player-pattern-label').textContent = round.patternLabel;
+    const roundPrize = round.prize || {};
+    if ($('player-round-prize-value')) $('player-round-prize-value').textContent = roundPrize.text || 'Por definir';
+    if ($('player-round-prize-detail')) $('player-round-prize-detail').textContent = roundPrize.detail || '';
     const liveBall = $('player-live-ball');
     if (drawn.length) {
       const last = drawn[drawn.length - 1];
@@ -1663,6 +1666,12 @@
   }
 
   let settingsDirty = false;
+  function togglePrizeFields() {
+    const mode = $('set-prize-mode')?.value || 'fixed';
+    $('set-prize-fixed-wrap')?.classList.toggle('hidden', mode !== 'fixed');
+    $('set-prize-percent-wrap')?.classList.toggle('hidden', mode !== 'percent');
+    $('set-prize-custom-wrap')?.classList.toggle('hidden', mode !== 'custom');
+  }
   function syncSettingsForm() {
     if (!appState || appState.role !== 'admin' || settingsDirty) return;
     const s = appState.settings;
@@ -1675,6 +1684,11 @@
     $('set-expire-min').value = s.autoReleaseMinutes;
     if ($('set-admin-wa')) $('set-admin-wa').value = s.adminWhatsApp || '';
     if ($('set-auto-win-mode')) $('set-auto-win-mode').value = s.autoWinMode || 'pause';
+    if ($('set-prize-mode')) $('set-prize-mode').value = s.prizeMode || 'fixed';
+    if ($('set-prize-fixed')) $('set-prize-fixed').value = s.prizeFixed ?? 0;
+    if ($('set-prize-percent')) $('set-prize-percent').value = s.prizePercent ?? 10;
+    if ($('set-prize-custom')) $('set-prize-custom').value = s.prizeCustom || '';
+    togglePrizeFields();
     $('set-payment-info').value = s.paymentInfo;
     $('set-sales-open').checked = !!s.salesOpen;
     $('set-strict-daub').checked = !!s.strictDaub;
@@ -2471,11 +2485,20 @@
 
   // Settings form
   $('form-admin-settings').addEventListener('input', () => { settingsDirty = true; });
+  $('set-prize-mode')?.addEventListener('change', togglePrizeFields);
   $('form-admin-settings').onsubmit = async (e) => {
     e.preventDefault();
     const parsedPrice = parseFloat($('set-price').value);
     if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
       return showToast('El precio por tabla debe ser un número válido (0 o mayor).', true);
+    }
+    const parsedPrizeFixed = parseFloat($('set-prize-fixed').value);
+    if (!Number.isFinite(parsedPrizeFixed) || parsedPrizeFixed < 0) {
+      return showToast('El premio fijo debe ser un número válido (0 o mayor).', true);
+    }
+    const parsedPrizePercent = parseFloat($('set-prize-percent').value);
+    if (!Number.isFinite(parsedPrizePercent) || parsedPrizePercent < 0 || parsedPrizePercent > 100) {
+      return showToast('El porcentaje del premio debe estar entre 0 y 100.', true);
     }
     const payload = {
       appTitle: $('set-title').value.trim(),
@@ -2487,6 +2510,10 @@
       autoReleaseMinutes: parseInt($('set-expire-min').value, 10) || 0,
       adminWhatsApp: $('set-admin-wa')?.value.trim() || '',
       autoWinMode: $('set-auto-win-mode')?.value || 'pause',
+      prizeMode: $('set-prize-mode')?.value || 'fixed',
+      prizeFixed: parsedPrizeFixed,
+      prizePercent: parsedPrizePercent,
+      prizeCustom: $('set-prize-custom')?.value.trim() || '',
       paymentInfo: $('set-payment-info').value.trim(),
       salesOpen: $('set-sales-open').checked,
       strictDaub: $('set-strict-daub').checked

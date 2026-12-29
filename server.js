@@ -11,6 +11,7 @@ const DATA_DIR = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
   : path.join(__dirname, 'data');
 const DB_PATH = path.join(DATA_DIR, 'db.json');
+const DB_BACKUP_PATH = `${DB_PATH}.bak`;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
 const DEFAULT_ADMIN_PIN = String(process.env.ADMIN_PIN || '2412').trim();
@@ -45,6 +46,7 @@ const PATTERN_MASKS = {
 const AVATARS = ['😀', '😎', '🤠', '🐱', '🐶', '🦊', '⭐', '🌟', '🎈', '🎵', '👑', '🎉'];
 const PAYMENT_METHODS = ['Pago Móvil', 'Transferencia', 'Zelle', 'Efectivo', 'Binance', 'Otro'];
 const AUTO_WIN_MODES = ['pause', 'announce', 'off'];
+const PRIZE_MODES = ['fixed', 'percent', 'custom'];
 const AUTO_WIN_MODE_LABELS = {
   pause: 'Pausar y avisar al Admin',
   announce: 'Anuncio automático con confeti',
@@ -240,6 +242,10 @@ function createDefaultDb() {
       autoSpeed: 6,
       rhymesOn: true,
       autoWinMode: 'pause', // 'pause' | 'announce' | 'off'
+      prizeMode: 'fixed', // 'fixed' | 'percent' | 'custom'
+      prizeFixed: 0,
+      prizePercent: 10,
+      prizeCustom: '',
       adminWhatsApp: '',
       paymentInfo: 'Pago Móvil / Transferencia / Zelle · Envía tu referencia exacta para aprobar tus tablas.'
     },
@@ -267,18 +273,41 @@ function createDefaultDb() {
   };
 }
 
+function readDbFile(filePath) {
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (err) {
+    console.error(`Error leyendo ${filePath}:`, err.message);
+    return null;
+  }
+}
+
 function loadDb() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(DB_PATH)) {
+  let raw = readDbFile(DB_PATH);
+  if (!raw) {
+    const backup = readDbFile(DB_BACKUP_PATH);
+    if (backup) {
+      console.warn('db.json no se pudo leer; restaurando desde db.json.bak');
+      raw = backup;
+      try { persistDb(backup); } catch (err) { console.error('No se pudo restaurar el respaldo:', err.message); }
+    }
+  }
+  if (!raw) {
     const fresh = createDefaultDb();
     persistDb(fresh);
     return fresh;
   }
   try {
-    const raw = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
     const base = createDefaultDb();
     const mergedSettings = { ...base.settings, ...(raw.settings || {}) };
     if (!AUTO_WIN_MODES.includes(mergedSettings.autoWinMode)) mergedSettings.autoWinMode = 'pause';
+    if (!PRIZE_MODES.includes(mergedSettings.prizeMode)) mergedSettings.prizeMode = 'fixed';
+    mergedSettings.prizeFixed = Math.max(0, Number(mergedSettings.prizeFixed) || 0);
+    mergedSettings.prizePercent = Math.max(0, Math.min(100, Number(mergedSettings.prizePercent) || 0));
+    mergedSettings.prizeCustom = String(mergedSettings.prizeCustom || '');
     const mergedRound = { ...base.round, ...(raw.round || {}) };
     mergedRound.locked = !!mergedRound.locked;
     mergedRound.lockReason = mergedRound.locked ? (mergedRound.lockReason || 'winner_pending') : null;
@@ -350,9 +379,19 @@ function clearLoginFails(key) {
 }
 
 function persistDb(target = db) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const payload = JSON.stringify(target, null, 2);
   const tmp = `${DB_PATH}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(target, null, 2), 'utf8');
+  fs.writeFileSync(tmp, payload, 'utf8');
   fs.renameSync(tmp, DB_PATH);
+  // Copia de respaldo: si db.json se daña, se restaura al iniciar.
+  try {
+    const bakTmp = `${DB_BACKUP_PATH}.tmp`;
+    fs.writeFileSync(bakTmp, payload, 'utf8');
+    fs.renameSync(bakTmp, DB_BACKUP_PATH);
+  } catch (err) {
+    console.error('No se pudo escribir el respaldo de la base de datos:', err.message);
+  }
 }
 
 function saveDb() {
@@ -594,6 +633,49 @@ function buildPublicCards() {
   return out;
 }
 
+function formatPrizeMoney(amount, currency) {
+  return `${currency || '$'}${Number(amount || 0).toFixed(2)}`;
+}
+
+function buildRoundPrize(sales) {
+  const mode = PRIZE_MODES.includes(db.settings.prizeMode) ? db.settings.prizeMode : 'fixed';
+  const currency = db.settings.currency || '$';
+  if (mode === 'percent') {
+    const percent = Math.max(0, Math.min(100, Number(db.settings.prizePercent) || 0));
+    const base = Math.max(0, Number(sales?.revenue) || 0);
+    const amount = Number(((base * percent) / 100).toFixed(2));
+    return {
+      mode,
+      amount,
+      percent,
+      base: Number(base.toFixed(2)),
+      currency,
+      text: formatPrizeMoney(amount, currency),
+      detail: `${percent}% de las tablas vendidas/aprobadas (${formatPrizeMoney(base, currency)})`
+    };
+  }
+  if (mode === 'custom') {
+    const custom = String(db.settings.prizeCustom || '').trim();
+    return {
+      mode,
+      amount: null,
+      percent: null,
+      currency,
+      text: custom || 'Por definir',
+      detail: 'Premio especial de la ronda'
+    };
+  }
+  const amount = Math.max(0, Number(db.settings.prizeFixed) || 0);
+  return {
+    mode: 'fixed',
+    amount: Number(amount.toFixed(2)),
+    percent: null,
+    currency,
+    text: amount > 0 ? formatPrizeMoney(amount, currency) : 'Por definir',
+    detail: 'Monto fijo de la ronda'
+  };
+}
+
 function buildStateForSession(sess) {
   const role = sess ? sess.role : 'guest';
   const online = buildOnlineSummary();
@@ -610,6 +692,10 @@ function buildStateForSession(sess) {
     salesOpen: db.settings.salesOpen,
     strictDaub: db.settings.strictDaub,
     autoWinMode: AUTO_WIN_MODES.includes(db.settings.autoWinMode) ? db.settings.autoWinMode : 'pause',
+    prizeMode: PRIZE_MODES.includes(db.settings.prizeMode) ? db.settings.prizeMode : 'fixed',
+    prizeFixed: Number(db.settings.prizeFixed || 0),
+    prizePercent: Number(db.settings.prizePercent || 0),
+    prizeCustom: db.settings.prizeCustom || '',
     adminWhatsApp: db.settings.adminWhatsApp || '',
     paymentInfo: db.settings.paymentInfo
   };
@@ -622,6 +708,7 @@ function buildStateForSession(sess) {
     pattern: db.round.pattern,
     patternLabel: PATTERN_LABELS[db.round.pattern] || 'Cartón Lleno',
     customMask: db.round.customMask,
+    prize: buildRoundPrize(sales),
     autoDrawing: !!autoDrawInterval,
     locked: !!db.round.locked,
     lockReason: db.round.locked ? (db.round.lockReason || 'winner_pending') : null,
@@ -1761,6 +1848,30 @@ async function handleApi(req, res, urlObj) {
           db.settings.currency = sanitizeText(body.currency, 8) || '$';
         }
         const priceChanged = oldPrice !== db.settings.cardPrice || oldCurrency !== db.settings.currency;
+
+        if (typeof body.prizeMode === 'string') {
+          if (!PRIZE_MODES.includes(body.prizeMode)) {
+            return sendJson(res, 400, { error: 'Modo de premio inválido. Usa fixed, percent o custom.' });
+          }
+          db.settings.prizeMode = body.prizeMode;
+        }
+        if (body.prizeFixed !== undefined) {
+          const nextPrizeFixed = Number(body.prizeFixed);
+          if (!Number.isFinite(nextPrizeFixed) || nextPrizeFixed < 0 || nextPrizeFixed > 1000000000) {
+            return sendJson(res, 400, { error: 'El premio fijo debe ser un número válido mayor o igual a 0.' });
+          }
+          db.settings.prizeFixed = Number(nextPrizeFixed.toFixed(2));
+        }
+        if (body.prizePercent !== undefined) {
+          const nextPrizePercent = Number(body.prizePercent);
+          if (!Number.isFinite(nextPrizePercent) || nextPrizePercent < 0 || nextPrizePercent > 100) {
+            return sendJson(res, 400, { error: 'El porcentaje del premio debe estar entre 0 y 100.' });
+          }
+          db.settings.prizePercent = Number(nextPrizePercent.toFixed(2));
+        }
+        if (typeof body.prizeCustom === 'string') {
+          db.settings.prizeCustom = sanitizeText(body.prizeCustom, 80);
+        }
 
         if (typeof body.appTitle === 'string') db.settings.appTitle = sanitizeText(body.appTitle, 36) || 'GAME-OVER BINGO';
         if (body.maxCardsPerPlayer !== undefined) {
