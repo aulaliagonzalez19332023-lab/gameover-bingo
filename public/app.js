@@ -845,6 +845,19 @@
     renderPlayerAll();
   }
 
+  function formatDrawTime(value) {
+    if (!value) return '';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return String(value);
+    try {
+      return d.toLocaleString('es-VE', {
+        weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit'
+      });
+    } catch {
+      return String(value);
+    }
+  }
+
   function renderPlayerAll() {
     if (!appState) return;
     const { round, settings, sales } = appState;
@@ -856,6 +869,7 @@
     const roundPrize = round.prize || {};
     if ($('player-round-prize-value')) $('player-round-prize-value').textContent = roundPrize.text || 'Por definir';
     if ($('player-round-prize-detail')) $('player-round-prize-detail').textContent = roundPrize.detail || '';
+    if ($('player-draw-time-value')) $('player-draw-time-value').textContent = formatDrawTime(settings.drawTime) || 'Por definir';
     const liveBall = $('player-live-ball');
     if (drawn.length) {
       const last = drawn[drawn.length - 1];
@@ -1688,6 +1702,7 @@
     if ($('set-prize-fixed')) $('set-prize-fixed').value = s.prizeFixed ?? 0;
     if ($('set-prize-percent')) $('set-prize-percent').value = s.prizePercent ?? 10;
     if ($('set-prize-custom')) $('set-prize-custom').value = s.prizeCustom || '';
+    if ($('set-draw-time')) $('set-draw-time').value = s.drawTime || '';
     togglePrizeFields();
     $('set-payment-info').value = s.paymentInfo;
     $('set-sales-open').checked = !!s.salesOpen;
@@ -2514,6 +2529,7 @@
       prizeFixed: parsedPrizeFixed,
       prizePercent: parsedPrizePercent,
       prizeCustom: $('set-prize-custom')?.value.trim() || '',
+      drawTime: $('set-draw-time')?.value || '',
       paymentInfo: $('set-payment-info').value.trim(),
       salesOpen: $('set-sales-open').checked,
       strictDaub: $('set-strict-daub').checked

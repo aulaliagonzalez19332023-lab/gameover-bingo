@@ -246,6 +246,7 @@ function createDefaultDb() {
       prizeFixed: 0,
       prizePercent: 10,
       prizeCustom: '',
+      drawTime: '', // Fecha/hora local del próximo sorteo en formato datetime-local (vacío = oculto)
       adminWhatsApp: '',
       paymentInfo: 'Pago Móvil / Transferencia / Zelle · Envía tu referencia exacta para aprobar tus tablas.'
     },
@@ -308,6 +309,7 @@ function loadDb() {
     mergedSettings.prizeFixed = Math.max(0, Number(mergedSettings.prizeFixed) || 0);
     mergedSettings.prizePercent = Math.max(0, Math.min(100, Number(mergedSettings.prizePercent) || 0));
     mergedSettings.prizeCustom = String(mergedSettings.prizeCustom || '');
+    mergedSettings.drawTime = normalizeDrawTime(mergedSettings.drawTime) || '';
     const mergedRound = { ...base.round, ...(raw.round || {}) };
     mergedRound.locked = !!mergedRound.locked;
     mergedRound.lockReason = mergedRound.locked ? (mergedRound.lockReason || 'winner_pending') : null;
@@ -633,6 +635,16 @@ function buildPublicCards() {
   return out;
 }
 
+function normalizeDrawTime(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
+  if (!m) return '';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return '';
+  return raw;
+}
+
 function formatPrizeMoney(amount, currency) {
   return `${currency || '$'}${Number(amount || 0).toFixed(2)}`;
 }
@@ -696,6 +708,7 @@ function buildStateForSession(sess) {
     prizeFixed: Number(db.settings.prizeFixed || 0),
     prizePercent: Number(db.settings.prizePercent || 0),
     prizeCustom: db.settings.prizeCustom || '',
+    drawTime: db.settings.drawTime || '',
     adminWhatsApp: db.settings.adminWhatsApp || '',
     paymentInfo: db.settings.paymentInfo
   };
@@ -1871,6 +1884,14 @@ async function handleApi(req, res, urlObj) {
         }
         if (typeof body.prizeCustom === 'string') {
           db.settings.prizeCustom = sanitizeText(body.prizeCustom, 80);
+        }
+        if (body.drawTime !== undefined) {
+          const rawDrawTime = String(body.drawTime || '').trim();
+          const nextDrawTime = normalizeDrawTime(rawDrawTime);
+          if (rawDrawTime && !nextDrawTime) {
+            return sendJson(res, 400, { error: 'La fecha y hora del próximo sorteo no es válida. Usa el selector de fecha y hora o déjala vacía.' });
+          }
+          db.settings.drawTime = nextDrawTime || '';
         }
 
         if (typeof body.appTitle === 'string') db.settings.appTitle = sanitizeText(body.appTitle, 36) || 'GAME-OVER BINGO';

@@ -62,10 +62,17 @@
             <div style="font-size:1rem; font-weight:800; color:var(--gold-light);" id="player-pattern-label">Cartón Lleno</div>
           </div>
         </div>
-        <div class="round-prize-box" id="player-round-prize">
-          <div class="round-prize-label">🏆 Premio de la ronda</div>
-          <div class="round-prize-value" id="player-round-prize-value">Por definir</div>
-          <div class="round-prize-detail" id="player-round-prize-detail"></div>
+        <div class="round-info-group">
+          <div class="round-prize-box" id="player-round-prize">
+            <div class="round-prize-label">🏆 Premio de la ronda</div>
+            <div class="round-prize-value" id="player-round-prize-value">Por definir</div>
+            <div class="round-prize-detail" id="player-round-prize-detail"></div>
+          </div>
+          <div class="round-prize-box draw-time-box" id="player-draw-time">
+            <div class="round-prize-label">🕒 Próximo sorteo</div>
+            <div class="round-prize-value round-draw-time-value" id="player-draw-time-value">Por definir</div>
+            <div class="round-prize-detail" id="player-draw-time-detail"></div>
+          </div>
         </div>
         <div class="live-recent-row" id="player-recent-balls"></div>
         <button class="btn btn-sm" id="btn-toggle-player-board" type="button">📊 Ver tablero 1–75</button>
@@ -698,6 +705,10 @@
                 <div class="field" id="set-prize-custom-wrap">
                   <label class="pill-label">Texto personalizado del premio</label>
                   <input id="set-prize-custom" type="text" maxlength="80" placeholder="Ej: Bs. 1.000 + canasta familiar" />
+                </div>
+                <div class="field">
+                  <label class="pill-label">🕒 Fecha y hora del próximo sorteo (vacío para ocultar)</label>
+                  <input id="set-draw-time" type="datetime-local" />
                 </div>
               </div>
               <div class="field" style="margin-top:10px;">

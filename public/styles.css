@@ -559,6 +559,15 @@ input.code-input {
 .live-ball-mini small { font-size: 0.72rem; }
 .live-ball-mini span { font-size: 1.45rem; font-variant-numeric: tabular-nums; }
 
+.round-info-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: center;
+  gap: 10px;
+  flex: 1 1 360px;
+  max-width: 740px;
+}
 .round-prize-box {
   display: flex;
   flex-direction: column;
@@ -573,6 +582,7 @@ input.code-input {
   flex: 1 1 190px;
   max-width: 360px;
   min-width: 170px;
+  justify-content: center;
 }
 .round-prize-label {
   font-size: 0.7rem;
@@ -592,6 +602,19 @@ input.code-input {
 .round-prize-detail {
   font-size: 0.72rem;
   color: var(--text-soft);
+}
+.round-draw-time-value {
+  font-size: 1.05rem;
+}
+@media (max-width: 640px) {
+  .round-info-group {
+    flex: 1 1 100%;
+    max-width: 100%;
+  }
+  .round-prize-box {
+    flex: 1 1 100%;
+    max-width: 100%;
+  }
 }
 
 .live-recent-row {
