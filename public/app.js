@@ -326,6 +326,8 @@
   let lastSpeechUnlockAt = 0;
   let lastSpeechFallbackAt = 0;
   let lastSpeechNoticeAt = 0;
+  const speechTracks = []; // utterances encoladas para vigilar la cola de speechSynthesis
+  let speechWatchdogTimer = null;
 
   function setVoiceStatus(msg, isError = false) {
     voiceStatusText = msg || '';
@@ -431,10 +433,146 @@
     return u;
   }
 
-  const handleUtteranceError = (ev) => {
+  function estimateSpeechMs(text) {
+    const st = VOICE_STYLES[prefs.voiceStyle] || VOICE_STYLES.warm;
+    const rate = st.rate || 1;
+    return 1800 + Math.ceil((String(text || '').length * 120) / rate);
+  }
+
+  function describeSpeechState() {
+    const synth = speechSupported() ? window.speechSynthesis : null;
+    return {
+      speaking: !!(synth && synth.speaking),
+      pending: !!(synth && synth.pending),
+      paused: !!(synth && synth.paused),
+      unlocked: speechUnlocked,
+      role: appState?.role || 'guest',
+      soundOn: prefs.soundOn,
+      voiceOn: prefs.voiceOn,
+      voices: getAllVoices().length,
+      tracked: speechTracks.length
+    };
+  }
+
+  function hookSpeechEvent(u, name, fn) {
+    const prev = u[name];
+    u[name] = function (ev) {
+      try { fn(ev); } catch { /* ignore */ }
+      if (typeof prev === 'function') prev.call(this, ev);
+    };
+  }
+
+  function trackSpeechUtterance(u, { text, label = 'speak', runId = null, retry = null }) {
+    const entry = {
+      text,
+      label,
+      runId,
+      retry,
+      expectedMs: estimateSpeechMs(text),
+      enqueuedAt: Date.now(),
+      startedAt: 0,
+      started: false,
+      ended: false
+    };
+    speechTracks.push(entry);
+    const finish = () => {
+      if (entry.ended) return;
+      entry.ended = true;
+      const i = speechTracks.indexOf(entry);
+      if (i >= 0) speechTracks.splice(i, 1);
+      if (!speechTracks.length) {
+        clearTimeout(speechWatchdogTimer);
+        speechWatchdogTimer = null;
+      }
+    };
+    hookSpeechEvent(u, 'onstart', () => {
+      entry.started = true;
+      entry.startedAt = Date.now();
+      console.info(`[TTS] onstart (${label})`, {
+        text: String(text).slice(0, 80),
+        esperaMs: entry.startedAt - entry.enqueuedAt,
+        ...describeSpeechState()
+      });
+    });
+    hookSpeechEvent(u, 'onend', () => {
+      console.info(`[TTS] onend (${label})`, { text: String(text).slice(0, 80), ...describeSpeechState() });
+      finish();
+    });
+    hookSpeechEvent(u, 'onerror', finish);
+    scheduleSpeechWatchdog();
+    return entry;
+  }
+
+  function clearSpeechTracking() {
+    while (speechTracks.length) {
+      speechTracks.pop().ended = true;
+    }
+    clearTimeout(speechWatchdogTimer);
+    speechWatchdogTimer = null;
+  }
+
+  function scheduleSpeechWatchdog(ms = 1000) {
+    if (speechWatchdogTimer || !speechTracks.length) return;
+    speechWatchdogTimer = setTimeout(checkSpeechWatchdog, ms);
+  }
+
+  // Si la cola de speechSynthesis se queda colgada (típico en Android tras el desbloqueo),
+  // reinicia el motor con pause/cancel/resume y reintenta una sola vez la última frase pedida.
+  function checkSpeechWatchdog() {
+    speechWatchdogTimer = null;
+    if (!speechTracks.length || !speechSupported()) return;
+    const synth = window.speechSynthesis;
+    const now = Date.now();
+    const active = speechTracks.find((e) => e.started);
+    const head = active || speechTracks[0];
+    const elapsed = now - (head.started ? head.startedAt : head.enqueuedAt);
+    const busy = synth.speaking || synth.pending || synth.paused;
+    // Margen amplio para no cortar frases largas que sí avanzan.
+    const limit = head.expectedMs + (head.started ? 3500 : 8000);
+    const stuck = !!synth.paused || elapsed > limit;
+    if (stuck && (busy || !head.started)) {
+      console.warn('[TTS] Cola de voz trabada; reinicio el motor.', {
+        label: head.label,
+        elapsedMs: elapsed,
+        limitMs: limit,
+        ...describeSpeechState()
+      });
+      setVoiceStatus('La voz se trabó. Reintentando…', true);
+      recoverSpeechQueue();
+      return;
+    }
+    scheduleSpeechWatchdog(1000);
+  }
+
+  function recoverSpeechQueue() {
+    if (!speechSupported()) return;
+    const synth = window.speechSynthesis;
+    // Solo se reintenta la última frase pedida, y una única vez.
+    const retryEntries = speechTracks.filter((e) => !e.ended && e.retry);
+    const retryEntry = retryEntries.length ? retryEntries[retryEntries.length - 1] : null;
+    const retry = retryEntry ? retryEntry.retry : null;
+    if (retryEntry) retryEntry.retry = null;
+    clearSpeechTracking();
+    try {
+      if (typeof synth.pause === 'function') synth.pause();
+      synth.cancel();
+      if (typeof synth.resume === 'function') synth.resume();
+    } catch (e) {
+      console.warn('[TTS] Error al reiniciar la cola de voz:', e);
+    }
+    if (retry) {
+      setTimeout(() => {
+        if (retryEntry.runId !== null && retryEntry.runId !== speechRunId) return;
+        console.info('[TTS] Reintento corto tras recuperar la cola.');
+        try { retry(); } catch (e) { console.warn('[TTS] Error en el reintento de voz:', e); }
+      }, 180);
+    }
+  }
+
+  const handleUtteranceError = (ev, text = '') => {
     const code = ev?.error || 'unknown';
     if (code === 'interrupted' || code === 'canceled') return;
-    console.warn('[TTS] Error de voz:', code, ev?.error);
+    console.warn('[TTS] Error de voz:', code, { text: String(text).slice(0, 80), ...describeSpeechState() });
     if (code === 'not-allowed') {
       speechUnlocked = false;
       speechFallback('El navegador bloqueó la voz. Toca la pantalla o el botón 🔊 para activarla.');
@@ -501,19 +639,25 @@
         clearTimeout(unlockTimer);
         speechUnlockPending = false;
         speechUnlocked = false;
-        console.warn('[TTS] No se pudo desbloquear la voz:', code || 'unknown');
+        console.warn('[TTS] No se pudo desbloquear la voz:', code || 'unknown', describeSpeechState());
         if (code === 'not-allowed' && !testPhrase) {
           notifySpeechIssue('El navegador bloqueó la voz. Toca de nuevo la pantalla o el botón 🔊.');
         }
       };
+      trackSpeechUtterance(silent, { text: 'a', label: 'unlock-silent' });
       lastSpeechUnlockAt = Date.now();
       speechUnlockPending = true;
       if (synth.paused) synth.resume();
+      console.info('[TTS] Desbloqueo de voz:', { testPhrase, voice: voice?.name || 'default', ...describeSpeechState() });
       synth.speak(silent);
       if (testPhrase) {
         const u = makeUtterance(testPhrase, voice);
         u.onstart = markUnlocked;
-        u.onerror = handleUtteranceError;
+        u.onerror = (ev) => {
+          console.warn('[TTS] onerror en frase de desbloqueo:', ev?.error || 'unknown', describeSpeechState());
+          handleUtteranceError(ev, testPhrase);
+        };
+        trackSpeechUtterance(u, { text: testPhrase, label: 'unlock-test' });
         synth.speak(u);
       }
       if (synth.paused) synth.resume();
@@ -565,27 +709,43 @@
     setTimeout(finish, timeoutMs);
   }
 
-  function speak(text, force = false, delayMs = 160) {
-    if (!force && (!prefs.soundOn || !prefs.voiceOn)) return;
+  function speak(text, force = false, delayMs = 160, attempt = 0) {
+    if (!force && (!prefs.soundOn || !prefs.voiceOn)) {
+      console.info('[TTS] Voz omitida por preferencias.', { soundOn: prefs.soundOn, voiceOn: prefs.voiceOn, ...describeSpeechState() });
+      return;
+    }
     if (!speechSupported()) { speechFallback('Este navegador no tiene voz.'); return; }
     const synth = window.speechSynthesis;
     const runId = ++speechRunId;
+    console.info('[TTS] speak programado:', { text, force, delayMs, attempt, ...describeSpeechState() });
     // No se llama a cancel() aquí: en Android/iOS corta la cola y silencia la voz.
     setTimeout(() => {
       if (runId !== speechRunId) return;
       waitForVoices((voices) => {
         if (runId !== speechRunId) return;
         const chosen = pickPreferredVoice(voices);
-        if (!chosen) console.warn('[TTS] Sin voces disponibles; se intenta la voz por defecto del dispositivo.');
+        if (!chosen) console.warn('[TTS] Sin voces disponibles; se intenta la voz por defecto del dispositivo.', describeSpeechState());
         try {
           const u = makeUtterance(text, chosen);
-          u.onerror = handleUtteranceError;
+          u.onerror = (ev) => {
+            console.warn('[TTS] onerror al hablar:', { text: String(text).slice(0, 80), code: ev?.error || 'unknown', ...describeSpeechState() });
+            handleUtteranceError(ev, text);
+          };
+          u.onstart = () => {
+            if (!speechUnlocked) { speechUnlocked = true; speechUnlockPending = false; }
+            setVoiceStatus(chosen ? `Voz activa: ${chosen.name}` : 'Usando la voz por defecto del dispositivo.');
+          };
+          trackSpeechUtterance(u, {
+            text,
+            label: force ? 'speak-force' : 'speak-auto',
+            runId,
+            retry: attempt < 1 ? () => speak(text, force, 60, attempt + 1) : null
+          });
           if (synth.paused) synth.resume();
           synth.speak(u);
           // Android/iOS a veces quedan en pausa justo después de encolar.
           setTimeout(() => { try { if (synth.paused) synth.resume(); } catch { /* ignore */ } }, 120);
           speechUnlocked = true;
-          setVoiceStatus(chosen ? `Voz activa: ${chosen.name}` : 'Usando la voz por defecto del dispositivo.');
         } catch (e) {
           console.warn('[TTS] Error en speak:', e);
           speechFallback('La voz falló en este navegador.');
@@ -686,7 +846,17 @@
       if (payload.state) applyState(payload.state, true);
       if (payload.ball) {
         playBallPop();
-        if (appState?.role === 'admin' && payload.lockReason !== 'winner_announced') {
+        const blockedByWinner = payload.lockReason === 'winner_announced';
+        console.info('[TTS] Bola por SSE:', {
+          ball: payload.ball,
+          letter: payload.letter,
+          lockReason: payload.lockReason || null,
+          blockedByWinner,
+          ...describeSpeechState()
+        });
+        // La voz automática sigue las preferencias de sonido/voz del dispositivo.
+        // Antes solo hablaba el Admin; los teléfonos con rol de jugador quedaban mudos.
+        if (!blockedByWinner) {
           const phrase = appState.settings?.rhymesOn ? (CALLOUT_PHRASES[payload.ball] || '') : '';
           speak(phrase ? `¡${payload.letter}, ${payload.ball}! ${phrase}` : `¡${payload.letter}, ${payload.ball}!`, false, 180);
         }
@@ -2311,6 +2481,7 @@
     savePrefs();
     renderHeader();
     if (!prefs.soundOn) {
+      clearSpeechTracking();
       try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
       showToast('🔇 Sonido silenciado');
       return;
