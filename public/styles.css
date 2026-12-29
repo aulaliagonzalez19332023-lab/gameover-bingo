@@ -1133,6 +1133,8 @@ input.code-input {
 }
 .voice-picker-row label { font-size: 0.75rem; color: var(--text-muted); font-weight: 700; min-width: 38px; }
 .voice-picker-row select { padding: 5px 8px; font-size: 0.79rem; }
+.voice-status { font-size: 0.72rem; line-height: 1.3; color: var(--text-muted); }
+.voice-status.warn { color: #ffb4a8; }
 
 .master-board {
   display: flex;

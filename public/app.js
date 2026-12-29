@@ -313,8 +313,22 @@
     ].forEach(([f, d, t]) => playTone(f, d, 'triangle', 0.15, t));
   }
 
+  const speechSupported = () => 'speechSynthesis' in window && typeof window.SpeechSynthesisUtterance === 'function';
+  let speechRunId = 0;
+  let speechWaiters = [];
+  let voiceStatusText = '';
+
+  function setVoiceStatus(msg, isError = false) {
+    voiceStatusText = msg || '';
+    const el = $('voice-status');
+    if (el) {
+      el.textContent = voiceStatusText || 'Voz lista.';
+      el.classList.toggle('warn', isError);
+    }
+  }
+
   function getSpanishVoices() {
-    if (!('speechSynthesis' in window)) return [];
+    if (!speechSupported()) return [];
     const all = window.speechSynthesis.getVoices() || [];
     return all
       .filter((v) => /^es/i.test(v.lang || '') || /spanish|español/i.test(v.name || ''))
@@ -323,36 +337,144 @@
         return score(b) - score(a);
       });
   }
+  function pickSpanishVoice(voices) {
+    const list = voices || getSpanishVoices();
+    return list.find((v) => v.name === prefs.voiceName) || list[0] || null;
+  }
   function populateVoices() {
     const sel = $('admin-voice-select');
-    if (!sel) return;
     const list = getSpanishVoices();
-    sel.innerHTML = '<option value="">Automática (mejor voz)</option>';
-    list.forEach((v) => {
-      const o = document.createElement('option');
-      o.value = v.name;
-      o.textContent = `${v.name} (${v.lang})`;
-      sel.appendChild(o);
-    });
-    if (list.some((v) => v.name === prefs.voiceName)) sel.value = prefs.voiceName;
+    if (sel) {
+      sel.innerHTML = '<option value="">Automática (mejor voz)</option>';
+      list.forEach((v) => {
+        const o = document.createElement('option');
+        o.value = v.name;
+        o.textContent = `${v.name} (${v.lang})`;
+        sel.appendChild(o);
+      });
+      if (list.some((v) => v.name === prefs.voiceName)) sel.value = prefs.voiceName;
+    }
+    if (list.length) {
+      setVoiceStatus(`Voz en español lista: ${list[0].name}`);
+    } else if (speechSupported() && (window.speechSynthesis.getVoices() || []).length) {
+      setVoiceStatus('Sin voces en español. Se usará sonido de aviso.', true);
+    }
+    const waiters = speechWaiters.splice(0);
+    waiters.forEach((fn) => { try { fn(); } catch { /* ignore */ } });
   }
+  function bindSpeechVoices() {
+    if (!speechSupported()) {
+      setVoiceStatus('Este navegador no tiene voz. Se usará sonido de aviso.', true);
+      return;
+    }
+    const synth = window.speechSynthesis;
+    const handler = () => populateVoices();
+    try { synth.addEventListener?.('voiceschanged', handler); } catch { /* ignore */ }
+    // Android Chrome a veces solo dispara onvoiceschanged.
+    try {
+      const prev = synth.onvoiceschanged;
+      synth.onvoiceschanged = (ev) => { handler(); if (typeof prev === 'function') prev.call(synth, ev); };
+    } catch { /* ignore */ }
+    populateVoices();
+    // En Android las voces pueden tardar en cargar. Reintenta sin bloquear el juego.
+    setTimeout(populateVoices, 300);
+    setTimeout(() => {
+      populateVoices();
+      if (speechSupported() && !(window.speechSynthesis.getVoices() || []).length) {
+        setVoiceStatus('No se encontraron voces en este dispositivo. Se usará sonido de aviso.', true);
+      }
+    }, 1200);
+  }
+
+  function makeUtterance(text, voice) {
+    const u = new SpeechSynthesisUtterance(text);
+    const st = VOICE_STYLES[prefs.voiceStyle] || VOICE_STYLES.warm;
+    u.rate = st.rate;
+    u.pitch = st.pitch;
+    if (voice) { u.voice = voice; u.lang = voice.lang || 'es-MX'; }
+    else u.lang = 'es-MX';
+    return u;
+  }
+
+  // Debe llamarse dentro de un clic/tap real para desbloquear el motor de voz en móviles.
+  // Ejecuta un silencio corto y, si se pide, una frase de prueba en el mismo gesto.
+  function unlockSpeech(testPhrase = '') {
+    if (!speechSupported()) return false;
+    const synth = window.speechSynthesis;
+    try {
+      synth.cancel();
+      const voice = pickSpanishVoice();
+      const silent = new SpeechSynthesisUtterance(' ');
+      silent.volume = 0;
+      silent.rate = 1;
+      if (voice) { silent.voice = voice; silent.lang = voice.lang || 'es-MX'; }
+      else silent.lang = 'es-MX';
+      synth.speak(silent);
+      if (testPhrase) {
+        const u = makeUtterance(testPhrase, voice);
+        u.onerror = (ev) => {
+          if (ev?.error === 'interrupted' || ev?.error === 'canceled') return;
+          speechFallback('La voz falló en este navegador.');
+        };
+        synth.speak(u);
+      }
+      if (synth.paused) synth.resume();
+      if (voice) setVoiceStatus(`Voz activa: ${voice.name}`);
+      return true;
+    } catch { return false; }
+  }
+
+  function speechFallback(reason) {
+    setVoiceStatus(`${reason} Se usará sonido de aviso.`, true);
+    playAlert();
+  }
+
+  function waitForSpanishVoice(cb, timeoutMs = 900) {
+    if (!speechSupported()) { cb([]); return; }
+    const immediate = getSpanishVoices();
+    if (immediate.length) { cb(immediate); return; }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      const i = speechWaiters.indexOf(finish);
+      if (i >= 0) speechWaiters.splice(i, 1);
+      cb(getSpanishVoices());
+    };
+    speechWaiters.push(finish);
+    setTimeout(finish, timeoutMs);
+  }
+
   function speak(text, force = false) {
     if (!force && (!prefs.soundOn || !prefs.voiceOn)) return;
-    if (!('speechSynthesis' in window)) return;
-    try {
-      window.speechSynthesis.cancel();
-      setTimeout(() => {
-        const u = new SpeechSynthesisUtterance(text);
-        const st = VOICE_STYLES[prefs.voiceStyle] || VOICE_STYLES.warm;
-        u.rate = st.rate;
-        u.pitch = st.pitch;
-        const voices = getSpanishVoices();
-        const chosen = voices.find((v) => v.name === prefs.voiceName) || voices[0];
-        if (chosen) { u.voice = chosen; u.lang = chosen.lang; }
-        else u.lang = 'es-MX';
-        window.speechSynthesis.speak(u);
-      }, 60);
-    } catch { /* ignore */ }
+    if (!speechSupported()) { speechFallback('Este navegador no tiene voz.'); return; }
+    const synth = window.speechSynthesis;
+    const runId = ++speechRunId;
+    try { synth.cancel(); } catch { /* ignore */ }
+    setTimeout(() => {
+      if (runId !== speechRunId) return;
+      waitForSpanishVoice((voices) => {
+        if (runId !== speechRunId) return;
+        if (!voices.length) {
+          speechFallback('No hay voces en español disponibles.');
+          return;
+        }
+        const chosen = pickSpanishVoice(voices);
+        try {
+          const u = makeUtterance(text, chosen);
+          u.onerror = (ev) => {
+            if (ev?.error === 'interrupted' || ev?.error === 'canceled') return;
+            speechFallback('La voz falló en este navegador.');
+          };
+          // En Android la síntesis a veces queda colgada o en pausa.
+          if (synth.paused) synth.resume();
+          synth.speak(u);
+          setVoiceStatus(`Voz activa: ${chosen.name}`);
+        } catch {
+          speechFallback('La voz falló en este navegador.');
+        }
+      });
+    }, 80);
   }
 
   /* ============================================================
@@ -1930,7 +2052,21 @@
     prefs.soundOn = !prefs.soundOn;
     savePrefs();
     renderHeader();
-    showToast(prefs.soundOn ? '🔊 Sonido activado' : '🔇 Sonido silenciado');
+    if (!prefs.soundOn) {
+      try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
+      showToast('🔇 Sonido silenciado');
+      return;
+    }
+    ensureAudio();
+    // Desbloqueo dentro del mismo clic (obligatorio en móviles).
+    const unlocked = unlockSpeech(prefs.voiceOn ? '¡Sonido activado!' : '');
+    if (unlocked) {
+      showToast('🔊 Sonido activado');
+      if (!getSpanishVoices().length) setVoiceStatus('Buscando voces en español…');
+    } else {
+      speechFallback('Este navegador no tiene voz.');
+      showToast('🔇 Sin voz en este navegador. Se usará aviso sonoro.', true);
+    }
   };
 
   $('btn-logout').onclick = async () => {
@@ -2096,7 +2232,11 @@
   };
   $('btn-test-voice').onclick = () => {
     ensureAudio(); playBallPop();
-    speak('¡Prueba de voz! B, veinticuatro. ¡A jugar!', true);
+    const unlocked = unlockSpeech('¡Prueba de voz! B, veinticuatro. ¡A jugar!');
+    if (!unlocked) {
+      speechFallback('Este navegador no tiene voz.');
+      showToast('🔇 Sin voz en este navegador. Se usará aviso sonoro.', true);
+    }
   };
 
   $('btn-toggle-sales-quick').onclick = async () => {
@@ -2400,12 +2540,9 @@
      BOOT
      ============================================================ */
   window.addEventListener('resize', resizeEffects);
-  if ('speechSynthesis' in window) {
-    window.speechSynthesis.addEventListener?.('voiceschanged', populateVoices);
-  }
+  bindSpeechVoices();
   resizeEffects();
   buildRegAvatars();
-  populateVoices();
   refreshState();
   connectSse();
 })();
