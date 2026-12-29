@@ -726,7 +726,7 @@ function buildStateForSession(sess) {
     locked: !!db.round.locked,
     lockReason: db.round.locked ? (db.round.lockReason || 'winner_pending') : null,
     autoWinnerCount: rawAutoWinners.length,
-    autoWinners: db.round.lockReason === 'winner_announced'
+    autoWinners: (db.round.lockReason === 'winner_announced' || db.round.lockReason === 'winner_pending')
       ? rawAutoWinners.map((w) => ({
           cardNumber: w.cardNumber,
           name: w.name,
@@ -1160,12 +1160,30 @@ function drawNextBall() {
         `⏸️ ¡BINGO detectado en bola ${letter}-${picked}! Bombo detenido y ronda bloqueada (${summary}). Esperando confirmación del Admin.`
       );
       saveDb();
+      const publicPendingWinners = detected.map((w) => ({
+        cardNumber: w.cardNumber,
+        name: w.name,
+        avatar: w.avatar,
+        pattern: w.pattern,
+        drawnCount: w.drawnCount
+      }));
       pushFreshState('ball_drawn', {
         ball: picked,
         letter,
         locked: true,
         lockReason: 'winner_pending',
-        autoWinnersCount: detected.length
+        autoWinnersCount: detected.length,
+        winnerDetected: true,
+        winners: publicPendingWinners
+      });
+      broadcastAll('winner_detected', {
+        winners: publicPendingWinners,
+        count: publicPendingWinners.length,
+        isTie: publicPendingWinners.length > 1,
+        auto: true,
+        reason: 'winner_pending',
+        ball: picked,
+        letter
       });
       broadcastToRole('admin', 'admin_alert', {
         kind: 'auto_bingo_detected',
@@ -1809,6 +1827,22 @@ async function handleApi(req, res, urlObj) {
       saveDb();
       broadcastToRole('admin', 'admin_alert', { kind: 'bingo_claim', claim });
       pushFreshState('state', { reason: 'bingo_claim' });
+      const claimWinners = (Array.isArray(db.round.autoWinners) ? db.round.autoWinners : []).map((w) => ({
+        cardNumber: w.cardNumber,
+        name: w.name,
+        avatar: w.avatar,
+        pattern: w.pattern,
+        drawnCount: w.drawnCount
+      }));
+      if (claimWinners.length) {
+        broadcastAll('winner_detected', {
+          winners: claimWinners,
+          count: claimWinners.length,
+          isTie: claimWinners.length > 1,
+          auto: false,
+          reason: 'winner_pending'
+        });
+      }
       return sendJson(res, 201, { ok: true, claim, state: buildStateForSession(auth.sess) });
     }
 
@@ -2541,9 +2575,22 @@ async function handleApi(req, res, urlObj) {
           createdAt: Date.now()
         };
         db.winners.unshift(winner);
+        stopAutoDraw(false);
+        db.round.locked = true;
+        db.round.status = 'finished';
+        db.round.lockReason = 'winner_announced';
+        db.round.autoWinners = [{
+          cardNumber: winner.cardNumber || null,
+          ownerUserId: null,
+          name: winner.name,
+          avatar: winner.avatar,
+          pattern: winner.pattern,
+          drawnCount: winner.drawnCount
+        }];
+        db.round.updatedAt = Date.now();
         logActivity('winner', `🏆 Ganador registrado: ${winner.avatar} ${winner.name}${cardNumber ? ` (Tabla #${cardNumber})` : ''}.`);
         saveDb();
-        broadcastAll('winner_announced', { winner });
+        broadcastAll('winner_announced', { winner, winners: [winner], auto: false });
         pushFreshState('state', { reason: 'winner_added' });
         return sendJson(res, 201, { ok: true, winner, state: buildStateForSession(auth.sess) });
       }

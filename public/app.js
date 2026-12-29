@@ -141,6 +141,10 @@
   let regAvatar = '😀';
   let lastOneAwayCards = new Set();
   let lastDrawnCount = 0;
+  let winnerNoticeKey = '';
+  let winnerNoticeMinimized = false;
+  let winnerNoticeDismissed = false;
+  let lastCelebratedWinnerKey = '';
 
   /* ============================================================
      HELPERS
@@ -609,6 +613,13 @@
       playAlert();
       showToast(alert.message, alert.kind === 'order_rejected' || alert.kind === 'claim_rejected');
     });
+    sse.addEventListener('winner_detected', (ev) => {
+      const data = JSON.parse(ev.data);
+      const list = Array.isArray(data.winners) ? data.winners : [];
+      if (!list.length) return;
+      celebrateWinners(`pending:${appState?.round?.number || ''}:${winnerListKey(list)}`, list.length > 1);
+      renderWinnerNotice();
+    });
     sse.addEventListener('winner_announced', (ev) => {
       const data = JSON.parse(ev.data);
       const list = Array.isArray(data.winners) && data.winners.length
@@ -616,38 +627,12 @@
         : (data.winner ? [data.winner] : []);
       if (!list.length) return;
       const isTie = list.length > 1;
-      playFanfare();
-      launchConfetti();
-      if (isTie) {
-        setTimeout(launchConfetti, 450);
-      }
+      celebrateWinners(`announced:${appState?.round?.number || ''}:${winnerListKey(list)}`, isTie);
       if (appState?.role === 'admin' && data.auto) {
         const names = list.map((w) => w.name).join(' y ');
         speak(isTie ? `¡Bingo automático! Tenemos empate entre ${names}.` : `¡Bingo automático! Ganó ${list[0].name} con la tabla ${list[0].cardNumber}.`);
       }
-      const winnersHtml = list.map((w) => `
-        <div class="lock-winner-chip" style="justify-content:center; width:100%; padding:10px 12px; font-size:0.95rem;">
-          <span style="font-size:1.5rem;">${escapeHtml(w.avatar || '🏆')}</span>
-          <div style="text-align:left;">
-            <div style="font-weight:900; color:var(--gold-light);">${escapeHtml(w.name)}</div>
-            <div style="font-size:0.8rem; color:var(--text-soft);">
-              Tabla <strong>#${w.cardNumber || '—'}</strong> · ${escapeHtml(PATTERN_LABELS[w.pattern] || w.pattern)} · ${w.drawnCount || 0} bolas
-            </div>
-            ${w.prize ? `<div class="status-pill info" style="margin-top:4px; display:inline-block;">🏆 ${escapeHtml(w.prize)}</div>` : ''}
-          </div>
-        </div>
-      `).join('');
-      openModal({
-        title: isTie ? `🏆 ¡¡EMPATE — ${list.length} GANADORES!!` : '🏆 ¡¡TENEMOS GANADOR!!',
-        bodyHtml: `
-          <div style="text-align:center;">
-            ${data.auto && data.ball ? `<div class="status-pill available" style="margin-bottom:10px; display:inline-block;">🎯 Detectado en bola ${escapeHtml(data.letter)}-${data.ball}</div>` : ''}
-            <div style="display:flex; flex-direction:column; gap:8px;">
-              ${winnersHtml}
-            </div>
-          </div>`,
-        actions: [{ label: '¡Felicidades!', cls: 'btn-gold' }]
-      });
+      renderWinnerNotice();
     });
     sse.addEventListener('kicked', (ev) => {
       const { message } = JSON.parse(ev.data);
@@ -689,6 +674,7 @@
 
     renderHeader();
     renderOnlineCounts();
+    renderWinnerNotice();
 
     const isAdmin = appState.role === 'admin';
     $('area-admin').classList.toggle('hidden', !isAdmin);
@@ -858,6 +844,125 @@
     }
   }
 
+  function winnerListKey(list) {
+    return (Array.isArray(list) ? list : [])
+      .map((w) => `${w.cardNumber || ''}:${w.name || ''}`)
+      .join('|');
+  }
+
+  function celebrateWinners(key, isTie = false) {
+    if (!key || key === lastCelebratedWinnerKey) return;
+    lastCelebratedWinnerKey = key;
+    playFanfare();
+    launchConfetti();
+    if (isTie) setTimeout(launchConfetti, 450);
+  }
+
+  function getWinnerNoticeData() {
+    const round = appState?.round;
+    if (!round) return null;
+    if (round.lockReason !== 'winner_pending' && round.lockReason !== 'winner_announced') return null;
+    const winners = (Array.isArray(round.autoWinners) ? round.autoWinners : [])
+      .filter((w) => w && w.name)
+      .map((w) => ({
+        name: w.name,
+        cardNumber: w.cardNumber || null,
+        avatar: w.avatar || '🏆',
+        pattern: w.pattern,
+        drawnCount: w.drawnCount
+      }));
+    if (!winners.length) return null;
+    return { reason: round.lockReason, winners };
+  }
+
+  function renderWinnerNotice() {
+    const box = $('winner-notice');
+    const mini = $('winner-notice-mini');
+    if (!box || !mini) return;
+    const data = getWinnerNoticeData();
+    if (!data) {
+      winnerNoticeKey = '';
+      winnerNoticeMinimized = false;
+      winnerNoticeDismissed = false;
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      mini.classList.add('hidden');
+      mini.textContent = '';
+      return;
+    }
+    const key = `${appState.round.number}:${data.reason}:${winnerListKey(data.winners)}`;
+    if (key !== winnerNoticeKey) {
+      winnerNoticeKey = key;
+      winnerNoticeMinimized = false;
+      winnerNoticeDismissed = false;
+    }
+    if (winnerNoticeDismissed) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      mini.classList.add('hidden');
+      return;
+    }
+    if (winnerNoticeMinimized) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      const summary = data.winners
+        .map((w) => `${w.name}${w.cardNumber ? ` #${w.cardNumber}` : ''}`)
+        .join(' · ');
+      mini.textContent = `🎉 ¡Hubo ganador! · ${summary} — Ver aviso`;
+      mini.classList.remove('hidden');
+      return;
+    }
+    mini.classList.add('hidden');
+    mini.textContent = '';
+
+    const isAdmin = appState.role === 'admin';
+    const isTie = data.winners.length > 1;
+    const pending = data.reason === 'winner_pending';
+    const winnersHtml = data.winners.map((w) => {
+      const pattern = w.pattern ? (PATTERN_LABELS[w.pattern] || w.pattern) : '';
+      const meta = [
+        w.cardNumber ? `Tabla <strong>#${w.cardNumber}</strong>` : 'Tabla no indicada',
+        pattern,
+        w.drawnCount ? `${w.drawnCount} bolas` : ''
+      ].filter(Boolean).join(' · ');
+      return `
+        <div class="winner-notice-winner">
+          <span class="winner-notice-avatar">${escapeHtml(w.avatar || '🏆')}</span>
+          <div>
+            <div class="winner-notice-name">${escapeHtml(w.name)}</div>
+            <div class="winner-notice-meta">${meta}</div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    box.innerHTML = `
+      <div class="winner-notice-head">
+        <div class="winner-notice-title">🎉 ¡Hubo ganador!</div>
+        <span class="winner-notice-badge">${isTie ? `Empate · ${data.winners.length} tablas` : (pending ? 'Por confirmar' : 'Oficial')}</span>
+      </div>
+      <div class="winner-notice-sub">${pending ? 'El sorteo se detuvo. El administrador está verificando el resultado.' : 'El sorteo se detuvo. ¡Felicidades al ganador!'}</div>
+      <div class="winner-notice-list">${winnersHtml}</div>
+      <div class="winner-notice-actions">
+        ${isAdmin
+          ? `<button type="button" class="btn btn-gold btn-sm" id="btn-winner-notice-new-round">🔄 Iniciar nueva ronda</button>
+             <button type="button" class="btn btn-sm" id="btn-winner-notice-dismiss">${pending ? 'Descartar y seguir' : 'Descartar aviso'}</button>`
+          : '<button type="button" class="btn btn-sm" id="btn-winner-notice-minimize">Minimizar</button>'}
+      </div>
+    `;
+    box.classList.remove('hidden');
+    $('btn-winner-notice-minimize')?.addEventListener('click', () => {
+      winnerNoticeMinimized = true;
+      renderWinnerNotice();
+    });
+    $('btn-winner-notice-dismiss')?.addEventListener('click', () => {
+      if (pending) return confirmUnlockRound();
+      winnerNoticeDismissed = true;
+      renderWinnerNotice();
+    });
+    $('btn-winner-notice-new-round')?.addEventListener('click', () => confirmResetRound('keep_sales'));
+  }
+
   function renderPlayerAll() {
     if (!appState) return;
     const { round, settings, sales } = appState;
@@ -891,7 +996,12 @@
       if (round.locked) {
         pLockEl.classList.remove('hidden', 'announced', 'finished');
         if (round.lockReason === 'winner_pending') {
-          pLockEl.innerHTML = `<div class="lock-banner-head"><div class="lock-banner-title">⏸️ Ronda en pausa — El administrador está verificando posible ¡BINGO!${(round.autoWinnerCount || 0) > 1 ? ` (${round.autoWinnerCount} tablas)` : ''}</div></div>`;
+          const awPending = Array.isArray(round.autoWinners) ? round.autoWinners : [];
+          const pendingChips = awPending.map((w) => `<span class="lock-winner-chip">${escapeHtml(w.avatar || '🏆')} <strong>${escapeHtml(w.name)}</strong>${w.cardNumber ? ` · Tabla #${w.cardNumber}` : ''}</span>`).join('');
+          pLockEl.innerHTML = `
+            <div class="lock-banner-head"><div class="lock-banner-title">🎉 ¡Hubo ganador!${awPending.length > 1 ? ` — Posible empate (${awPending.length} tablas)` : ''} — El administrador está verificando</div></div>
+            ${pendingChips ? `<div class="lock-winners-list">${pendingChips}</div>` : ''}
+          `;
         } else if (round.lockReason === 'winner_announced') {
           pLockEl.classList.add('announced');
           const aw = Array.isArray(round.autoWinners) ? round.autoWinners : [];
@@ -902,6 +1012,8 @@
             </div>
             ${chips ? `<div class="lock-winners-list">${chips}</div>` : ''}
           `;
+        } else if (round.status === 'paused') {
+          pLockEl.innerHTML = `<div class="lock-banner-head"><div class="lock-banner-title">⏸️ Juego en pausa — El administrador detuvo el sorteo.</div></div>`;
         } else {
           pLockEl.classList.add('finished');
           pLockEl.innerHTML = `<div class="lock-banner-head"><div class="lock-banner-title">🏁 Ronda finalizada — Salieron las 75 bolas. Esperando Nueva Ronda.</div></div>`;
@@ -1260,7 +1372,7 @@
           aLockEl.innerHTML = `
             <div class="lock-banner-head">
               <div class="lock-banner-title">
-                ${isTie ? `⏸️ ¡EMPATE DETECTADO! (${Math.max(aw.length, pendRoundClaims.length)} tablas)` : '⏸️ ¡BINGO DETECTADO! Ronda pausada y bloqueada'}
+                ${isTie ? `🎉 ¡Hubo ganador! — Empate detectado (${Math.max(aw.length, pendRoundClaims.length)} tablas)` : '🎉 ¡Hubo ganador! — Bingo detectado, ronda en pausa'}
               </div>
               <span class="status-pill pending">Bombo detenido</span>
             </div>
@@ -2012,6 +2124,10 @@
     b.addEventListener('click', () => setAuthMode(b.getAttribute('data-authmode')))
   );
 
+  $('winner-notice-mini')?.addEventListener('click', () => {
+    winnerNoticeMinimized = false;
+    renderWinnerNotice();
+  });
   $('btn-header-login').onclick = () => showPlayerAuth('register');
   $('btn-switch-area').onclick = () => {
     $('area-player').classList.add('hidden');
